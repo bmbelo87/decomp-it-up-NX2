@@ -296,6 +296,10 @@ void NxUsbIn_Update(float dt)
         if (!(s_active & (1 << p)) || s_endInput[p]) continue;
         if ((g_game.stateFrame & 0xF) != 0) continue;     /* a cada 16 quadros */
         int r = Nx2Profile_Load(p);
+        /* extra do port (AUTOGEN USB PROFILE, só MODDED): pendrive inserido sem nx2save.bin ganha um perfil novo */
+        /* USE LOCAL PROFILE ligado também gera: pasta local sem perfil ganha um novo (pedido do usuário) */
+        if (r == NX2_USB_NODATA && (g_game.autoGenUsb || g_game.useLocalProfile[p]) && g_game.gameStyleModded && Nx2Profile_AutoGen(p))
+            r = Nx2Profile_Load(p);
         if (r == NX2_USB_OK) {
             s_hasUsb[p] = true;
             setLicense(p);

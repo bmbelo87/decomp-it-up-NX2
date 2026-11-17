@@ -200,7 +200,14 @@ static bool profRoot(int player, char* out, size_t n)
     char env[16];
     snprintf(env, sizeof(env), "NX2_USB%d", player);
     const char* e = getenv(env);
-    if (e && *e) snprintf(out, n, "%s", e);
+    if (player >= 0 && player < 2 && g_game.useLocalProfile[player] && g_game.gameStyleModded) {
+        /* extra do port (USB DRIVE > USE LOCAL PROFILE, só MODDED): pasta local sempre "inserida" */
+        char sd[MAX_PATH];
+        nx2SaveDir(sd, sizeof(sd)); _mkdir(sd);
+        snprintf(out, n, "%s/save/usb%d", g_game.currentDirectory, player);
+        _mkdir(out);
+    }
+    else if (e && *e) snprintf(out, n, "%s", e);
     else if (player >= 0 && player < 2 && g_nx2UsbRoot[player][0]) snprintf(out, n, "%s", g_nx2UsbRoot[player]);   /* USB DRIVE do service */
     else snprintf(out, n, "%s/save/usb%d", g_game.currentDirectory, player);
     char probe[MAX_PATH + 16];
@@ -376,6 +383,25 @@ bool Nx2Profile_Create(int player, const char* id)
     int r2 = Nx2Profile_SaveRank(player, z);
     g_nx2ProfRank[player].nCnt = 0;
     return r == NX2_USB_OK && r2 == NX2_USB_OK;
+}
+
+/* Extra do port (GAME OPTION > AUTOGEN USB PROFILE): nome aleatório "NX" + 6 caracteres (A-Z, 0-9),
+ * como o Pumptools. O perfil nasce vazio: WORLD MAX no ponto inicial (Nx2Profile_Create). */
+bool Nx2Profile_AutoGen(int player)
+{
+    static const char k_chr[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    static uint32_t seed;
+    if (player < 0 || player > 1) return false;
+    seed ^= (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)clock() * 40503u ^ (uint32_t)(player + 1) * 0x9E3779B9u;
+    char id[9] = "NX";
+    for (int i = 2; i < 8; i++) {
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;   /* xorshift32 */
+        id[i] = k_chr[seed % (sizeof(k_chr) - 1)];
+    }
+    id[8] = 0;
+    bool ok = Nx2Profile_Create(player, id);
+    Log_Print("NX2SAVE: P%d perfil automatico '%s' %s\n", player + 1, id, ok ? "criado" : "FALHOU");
+    return ok;
 }
 
 Nx2Stat* Nx2_Stat(int player)

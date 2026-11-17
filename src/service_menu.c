@@ -436,20 +436,30 @@ static void svcRenderUsbDrive(void)
 
     svcColor(SVC_NORMAL);
     svcText(276.0f, 428.0f, "USB DRIVE");
-    for (int i = 0; i < 3; i++) {
+    /* extra do port (só MODDED): USE LOCAL PROFILE P1 / P2 abaixo do PLAYER 2 (linhas 2 e 3); EXIT vira a última */
+    int nRows = g_game.gameStyleModded ? 5 : 3;
+    int exitRow = nRows - 1;
+    if (g_svcCursor >= nRows) g_svcCursor = exitRow;   /* a lista encolhe ao voltar para VANILLA */
+    for (int i = 0; i < nRows; i++) {
         float y = (float)(352 - i * 20);
         svcColorFor(i, g_svcCursor);
-        svcText(196.0f, y, i == 0 ? "PLAYER 1" : i == 1 ? "PLAYER 2" : "EXIT");
+        svcText(196.0f, y, i == 0 ? "PLAYER 1" : i == 1 ? "PLAYER 2" :
+                           i == exitRow ? "EXIT" : i == 2 ? "USE LOCAL PROFILE P1" : "USE LOCAL PROFILE P2");
         if (i < 2) {
             char v[8];
             snprintf(v, sizeof(v), "%.2s", g_nx2UsbRoot[i]);
             svcText(404.0f, y, v[0] ? v : "---");
+        } else if (i != exitRow) {
+            bool on = g_game.useLocalProfile[i - 2];
+            if (!on) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, on ? "ON" : "OFF");
         }
     }
-    if (hit & SVC_BIT_TEST)         g_svcCursor = (g_svcCursor + 1) % 3;
-    else if (hit & SVC_BIT_UP)      g_svcCursor = (g_svcCursor + 2) % 3;
+    if (hit & SVC_BIT_TEST)         g_svcCursor = (g_svcCursor + 1) % nRows;
+    else if (hit & SVC_BIT_UP)      g_svcCursor = (g_svcCursor + nRows - 1) % nRows;
     if (hit & SVC_BIT_SERVICE) {
         if (g_svcCursor < 2) svcUsbCycle(g_svcCursor);
+        else if (g_svcCursor != exitRow) g_game.useLocalProfile[g_svcCursor - 2] = !g_game.useLocalProfile[g_svcCursor - 2];
         else { GameOption_Save(); g_svcPage = 0; }
     }
 }
@@ -811,10 +821,12 @@ static void svcRenderGameOption(void)
  * O índice aqui é o id do item (usado nos switch); a ordem na tela vem de svcGameOptRows. */
 /* era: SVC_GAMEOPT_ITEMS[15]; "USE OLD DATA SONGS" (15) é extra do port, só no MODDED (old_data.c) */
 /* era: [16]; "SAVE AND EXIT" (16) é extra pedido pelo usuário (o script do NX2 o deixa comentado) */
-static const char* SVC_GAMEOPT_ITEMS[17] = {
+/* era: [17]; "AUTOGEN USB PROFILE" (17) é extra do port, só no MODDED (nx2_save.c Nx2Profile_AutoGen) */
+static const char* SVC_GAMEOPT_ITEMS[18] = {
     "GAME MODE", "LEVEL", "STAGE BREAK", "DEMO SOUND", "SHOW HELP",
     "DEFAULT STATION", "MERCY TICKET", "SCORE PER TICKET", "UNLOCK SPECIAL ZONE", "GAME STYLE",
-    "", "DEFAULT SETTING", "EXIT", "AUTOPLAY KEY (F8)", "DG TEST KEY (F12)", "USE OLD DATA SONGS", "SAVE AND EXIT"
+    "", "DEFAULT SETTING", "EXIT", "AUTOPLAY KEY (F8)", "DG TEST KEY (F12)", "USE OLD DATA SONGS", "SAVE AND EXIT",
+    "AUTOGEN USB PROFILE"
 };
 /* linhas visíveis, de cima para baixo; devolve a quantidade */
 static int svcGameOptRows(int rows[20])
@@ -822,7 +834,7 @@ static int svcGameOptRows(int rows[20])
     int n = 0;
     for (int i = 0; i <= 7; i++) rows[n++] = i;
     rows[n++] = 9;                       /* GAME STYLE */
-    if (g_game.gameStyleModded) { rows[n++] = 8; rows[n++] = 13; rows[n++] = 14; rows[n++] = 15; }   /* era: sem o 15 */
+    if (g_game.gameStyleModded) { rows[n++] = 8; rows[n++] = 13; rows[n++] = 14; rows[n++] = 15; rows[n++] = 17; }   /* era: sem o 15 e o 17 */
     rows[n++] = 10;                      /* MENU_BLANK */
     rows[n++] = 11;                      /* DEFAULT SETTING */
     rows[n++] = 16;                      /* SAVE AND EXIT */
@@ -853,6 +865,7 @@ static void svcGameOptionReset(void)
     g_game.keyAutoplay      = false;  /* extra do port */
     g_game.keyDgTest        = false;  /* extra do port */
     g_game.useOldData       = false;  /* extra do port */
+    g_game.autoGenUsb       = false;  /* extra do port */
 }
 
 static void svcRenderGameOption(void)
@@ -927,6 +940,10 @@ static void svcRenderGameOption(void)
             if (!g_game.keyDgTest) svcColor(SVC_SUCCESS);
             svcText(404.0f, y, g_game.keyDgTest ? "ON" : "OFF");
             break;
+        case 17:  /* extra do port: pendrive sem nx2save.bin ganha um perfil novo (NX + 6 caracteres) */
+            if (!g_game.autoGenUsb) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.autoGenUsb ? "ON" : "OFF");
+            break;
         case 15:  /* extra do port: capa, prévia e disco que faltam vêm de uma versão anterior */
             if (!g_game.useOldData) svcColor(SVC_SUCCESS);
             /* era: só "ON"/"OFF". Pedido do usuário: dizer se os dados das outras versões
@@ -972,6 +989,7 @@ static void svcRenderGameOption(void)
         case 13: g_game.keyAutoplay = !g_game.keyAutoplay; break;
         case 14: g_game.keyDgTest = !g_game.keyDgTest; break;
         case 15: g_game.useOldData = !g_game.useOldData; break;
+        case 17: g_game.autoGenUsb = !g_game.autoGenUsb; break;
         case 11: svcGameOptionReset(); break;   /* era 10 */
         case 16:                                /* SAVE AND EXIT (extra): salva e sai */
         case 12:                                /* era 11 */

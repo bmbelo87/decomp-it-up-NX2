@@ -409,6 +409,7 @@ int   Nx2Profile_Load(int player);           /* nx2save.bin + nx2rank.bin */
 int   Nx2Profile_Save(int player);
 int   Nx2Profile_SaveRank(int player, const Nx2RankUnit info[NX2_MAX_STAGE]);
 bool  Nx2Profile_Create(int player, const char* id);   /* extra do port: cria um perfil novo */
+bool  Nx2Profile_AutoGen(int player);                  /* extra do port: cria com nome aleatório "NX" + 6 caracteres */
 void  Nx2Profile_Unload(int player);
 bool  Nx2Profile_CheckUsb(int player);        /* CUsbManager::CheckUsb: a raiz do pendrive ainda existe */
 /* dados da sessão atual (g_Player[] do original), transferidos ao perfil na tela USB_OUTPUT */
@@ -646,6 +647,10 @@ typedef struct {
     bool keyDgTest;         /* extra do port (só MODDED): F12 encerra a música no Dance Grade (PUMPY.INI DgTestKey) */
     bool useOldData;        /* extra do port (só MODDED): capa, prévia e disco que faltam vêm de uma versão
                              * anterior instalada ao lado (PUMPY.INI UseOldData, old_data.c) */
+    bool useLocalProfile[2]; /* extra do port (só MODDED): o perfil do jogador vem da pasta local <jogo>/save/usb<N>,
+                             * sem pendrive (PUMPY.INI UseLocalProfile0/1, nx2_save.c profRoot) */
+    bool autoGenUsb;       /* extra do port (só MODDED): pendrive inserido sem nx2save.bin ganha um perfil novo
+                             * (PUMPY.INI AutoGenUsb, nx2_save.c Nx2Profile_AutoGen) */
     bool gameStyleModded;   /* extra do port: GAME STYLE (PUMPY.INI GameStyle). false = VANILLA (só os
                              * códigos do piu); true = MODDED (códigos extras do port: skins, BGA Off) */
     int  gfxAspect;      /* 0 = 4:3 com bordas, 1 = esticar */
