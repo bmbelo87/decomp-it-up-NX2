@@ -142,6 +142,13 @@ static void updateFlags(void)
     }
 }
 
+/* GetRatio (select.cpp:594) / GetEnabledSongList (songmanager.cpp:764): custo em "bolinhas" (m_nRatioLeft, 7 por crédito)
+ * da música na SPECIAL ZONE: FULL SONG 4, REMIX 3, demais (ANOTHER) 2. g_game.nxHearts = m_nRatioLeft. */
+static int specialCost(const TrackEntry* e)
+{
+    return e->channel == SONG_CH_FULLSONG ? 4 : e->channel == SONG_CH_REMIX ? 3 : 2;
+}
+
 static void buildList(void)
 {
     updateFlags();
@@ -151,6 +158,7 @@ static void buildList(void)
         if (g_nx2SongExtra[i].censor || g_nx2SongExtra[i].hiddenPlay) continue;
         bool sp = (e->channel & 4) != 0;
         if (s_special ? !sp : sp) continue;
+        if (s_special && specialCost(e) > g_game.nxHearts) continue;   /* songmanager.cpp:781: r > m_nRatioLeft */
         bool ok = e->level[0] >= 0 || e->level[1] >= 0 || e->level[2] >= 0;
         if (!ok && !twoPlayers()) ok = e->level[3] >= 0 || e->level[4] >= 0;
         if (ok) s_list[s_count++] = i;
@@ -1220,6 +1228,10 @@ static void launch(void)
     if (started && g_game.gameStyleModded)       /* Select_StartSong zera cmdSpeedNx: 5X, 6X e +0.5X vão em quartos (eSpeedNormal = 4, eSpeedHalf = +2) */
         for (int p = 0; p < 2; p++)
             g_game.cmdSpeedNx[p] = (s_cspec[p] == 0 && (s_cspd[p] > 4 && s_cspd[p] < 8 || s_chalf[p])) ? s_cspd[p] * 4 + (s_chalf[p] ? 2 : 0) : 0;
+    if (started && s_special) {                  /* select.cpp:1729: m_nRatioLeft -= GetRatio(pList) ao rodar */
+        g_game.nxHearts -= specialCost(e);
+        Log_Print("NX2SELECT: bolinhas -> %d" "%c", g_game.nxHearts, 10);
+    }
     if (!started) {
         Log_Print("NX2SELECT: Select_StartSong falhou" "%c", 10);
         s_end = s_endStarted = false; s_phase = 1; s_endCnt = 0;
@@ -1351,6 +1363,23 @@ static void drawMileage(void)
         BGA_ScenePlay(UB, k_mileageScene, true);
 }
 
+/* DrawGage (select.cpp:2832): bolinhas (spec_g) do ARCADE_SPECIAL_A. left = m_nRatioLeft (g_game.nxHearts), gage = left - custo
+ * da música sob o cursor. Cenas por índice no original: 16+3i = "special_gauge_<i+1>_on" (fica), 17+3i = "_flash" (vai ser gasta),
+ * 18+3(left-1) = "_bonus" (m_bBonus = g_game.nxExtra). A ordem do .bga confere (SCENE1L = 0, gauge_1_bonus = 15). */
+static void drawGage(void)
+{
+    char nm[40];
+    int left = g_game.nxHearts;
+    if (left > 7) left = 7;
+    if (left < 1 || s_count <= 0) return;
+    int gage = left - specialCost(&g_songTable[s_list[s_cur]]);
+    if (g_game.nxExtra) { snprintf(nm, sizeof(nm), "special_gauge_%d_bonus", left); BGA_ScenePlay(UA, nm, true); }
+    for (int i = 0; i < left; i++) {
+        snprintf(nm, sizeof(nm), i < gage ? "special_gauge_%d_on" : "special_gauge_%d_flash", i + 1);
+        BGA_ScenePlay(UA, nm, true);
+    }
+}
+
 /* ---- Render ----------------------------------------------------------------------------------- */
 void Nx2Select_Render(void)
 {
@@ -1390,7 +1419,7 @@ void Nx2Select_Render(void)
     BGA_ScenePlay(UC, twoPlayers() ? "degree of difficulty_dual_1p_in" : "degree of difficulty_single_in", true);
     if (twoPlayers()) BGA_ScenePlay(UC, "degree of difficulty_dual_2p_in", true);
     BGA_ScenePlay(UB, s_special ? "special_channel_change_b" : "arcade_channel_change_b", true);
-    if (s_special) drawMileage();                          /* select.cpp:1440 (DrawGage não portado) */
+    if (s_special) { drawMileage(); drawGage(); }          /* select.cpp:1440 */
     for (int p = 0; p < 2; p++) if (s_active & (1u << p)) iconDraw(p);   /* Select_DrawIcon */
     if (s_lockProc == LP_LOOP && s_lockPlayer != -1) {     /* select.cpp:1546: cenas do BGA D do jogador do lock (1P_center_step / 2P_center_step) */
         BGA_ScenePlay(UD, s_lockPlayer ? "2P_center_step" : "1P_center_step", true);

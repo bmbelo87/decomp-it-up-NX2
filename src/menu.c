@@ -14,7 +14,11 @@ void Menu_ResetState(void) {
     g_game.bonusStage = (g_game.svcGameMode != 1);
     g_game.isBonusSong = false;
     g_game.nxGameMode = 0;     /* 0x8062930: +0x98 = 0 */
-    g_game.nxHearts = 7;       /* +0x114 = 7 */
+    /* era: g_game.nxHearts = 7;  (+0x114 = 7 na NX; nx2src statemanager.cpp:49 m_nRatioLeft = 7).
+     * Pedido do usuário: o piu NX2 em uso (1.54/1.56) já mudou: SPECIAL ZONE = 6 vidas (bolinhas) por crédito.
+     * Confirmado no piu: Reset 0x8065990 grava m_nRatioLeft ([0x81c5e4c]) = 5 (e m_nWorldLife = 3); em 0x8062354 (fluxo da
+     * Select, estação != Arcade) "se ratio == 5 então ratio = 6". Arcade fica com 5 = 2 músicas de 2 + bônus (+1 em 0x8086c29). */
+    g_game.nxHearts = 6;
     g_game.nxExtra = false;    /* +0x118 = 0 */
     /* fim do crédito: a skin escolhida por código não passa para o próximo crédito;
      * volta à padrão do projeto (SKIN08, a mesma de s_skin em select_classic.c) */

@@ -26,9 +26,14 @@ void Loading_Enter(int songId) {
     g_pnzTexId = -1;
 
     // Decrementa stage count (exceto no bonus que nao altera)
-    if (g_game.stageCount > 0)
+    if (g_game.stageCount > 0) {
         g_game.stageCount--;
-    else
+        /* NX2 ARCADE STATION (pedido do usuário): 2 músicas + 1 bônus (era 3 + 1 bônus). O 2º estágio
+         * já é o FINAL: stageCount vai direto a 0, o que dá M04 na música, NST3 e, ao fim, bônus
+         * (se S/A nos dois) ou GameOver. Não vale na demo, no EVENT (começa com 1) nem em outros modos. */
+        if (g_hexSongIds && g_game.nxGameMode == 0 && !g_demoPlay && g_game.svcGameMode != 1 && g_game.stageCount == 1)
+            g_game.stageCount = 0;
+    } else
         g_game.isBonusSong = true;
 
     // Destroi BGA do Song Select (099.DAT) antes de entrar no Title
