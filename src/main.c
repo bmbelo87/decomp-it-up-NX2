@@ -10,6 +10,16 @@ extern void Window_Destroy(void);
 extern void Window_SwapBuffers(void);
 extern bool Window_ProcessMessages(void);
 
+/* Diagnóstico de inicialização lenta: ms desde a CRIAÇÃO do processo (inclui o carregador do Windows e o antivírus,
+ * que acontecem antes do main). Só escreve no pumpy.log. */
+static void startTick(const char* what) {
+    FILETIME c, e, k, u, now;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER a, b; a.LowPart = c.dwLowDateTime; a.HighPart = c.dwHighDateTime; b.LowPart = now.dwLowDateTime; b.HighPart = now.dwHighDateTime;
+    Log_Print("START: +%llu ms desde a criacao do processo - %s\n", (unsigned long long)((b.QuadPart - a.QuadPart) / 10000ull), what);
+}
+
 static void InitSystems(void) {
     Log_Print("=== PUMP IT UP v%s (%s %s) ===\n",
               GAME_VERSION, GAME_BUILD_DATE, GAME_BUILD_TIME);
@@ -289,14 +299,19 @@ void Game_Init(HINSTANCE hInstance) {
     g_game.isBattleMode = false;   /* BATTLE só ativo quando selecionado no song_select */
     Render_SetGlobalColor(0, 0, 0, 0);
     GetCurrentDirectoryA(MAX_PATH, g_game.currentDirectory);
+    startTick("Game_Init (entrada do main)");
     GameOption_Load(); /* lê PUMPY.INI — antes de qualquer sistema, para que o restante já veja os valores corretos */
+    startTick("GameOption_Load");
     if (getenv("PUMPY_BGACAP")) g_game.isFullscreen = false;   /* captura de BGA (bgaCaptureRun): sempre em janela */
     Skin_SetIndex(Skin_Default());   /* skin padrão conforme o GAME STYLE lido do PUMPY.INI */
     InitSystems();
+    startTick("janela criada (InitSystems)");
     Audio_Init();
     Font_Init();
     Texture_Init();
+    startTick("Audio_Init/Font_Init/Texture_Init");
     Audio_LoadAllWaves();
+    startTick("Audio_LoadAllWaves");
     Ranking_RegisterDefaults();  /* Game_InitState faz isso em 0x0040517c */
 
     Log_Print("Loading song database...\n");
@@ -340,6 +355,7 @@ void Game_Init(HINSTANCE hInstance) {
                 if (stx) { free(stx); e->hasChart = true; }
             }
         }
+        startTick("banco de musicas (hasChart de cada musica)");
         g_game.selectedSongIndex = 0;
         g_game.selectedModeIndex = Song_FindMode(&g_game.songDB, "EASY");
         if (g_game.selectedModeIndex < 0 && g_game.songDB.modeCount > 0)
