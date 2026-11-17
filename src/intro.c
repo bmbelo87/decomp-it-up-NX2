@@ -185,6 +185,142 @@ void Title_PlayMusic(void) {
     if (g_titleMusic >= 0) { Audio_Stop(g_titleMusic); Audio_Play(g_titleMusic, true); }
 }
 
+/* ------------------------------------------------------------------------------------------
+ * NX2 CTitle: códigos de recompensa (nx2src ProcModules/title.cpp:70-83, 330-343, 383-474).
+ *   - CTitle::ProcessInput (333): os botões 1/7/5/9/3 de cada jogador só entram na fila
+ *     (CCommandQueue::AddButtonInput) quando g_CreditManager.GetCredit() == 62.
+ *   - rewardCmdList[0] = 50%, [1] = 100%: 24 teclas {jogador, botão}, alternando P1/P2.
+ *   - CCommandQueue (cmdqueue.cpp): fila de 25, o comando vale se bater com as últimas `len`
+ *     entradas (memcmp); ao acertar, a fila é zerada. Entrada vazia = {0,0}.
+ *   - ProcessCmd (451) está TODO COMENTADO no nx2src; aqui está ativo a pedido do usuário:
+ *     iWMChallenge[] = 0x7FFFFFFF, ClearCoin, mileage mínimo (400000 / 1600000), UnlockRewards
+ *     (21 / 21+16), MachineMileageReward (select_mission.cpp:1847) e salva o PIUNX2.INI.
+ * BN_x do original: 1 DL, 3 DR, 5 C, 7 UL, 9 UR (gameinput.cpp: Z=1 Q=7 S=5 E=9 C=3).
+ * ------------------------------------------------------------------------------------------ */
+#define CMDQ_MAX 25
+typedef struct { int port, button; } TitleCmdKey;
+static TitleCmdKey s_cmdQ[CMDQ_MAX];
+static bool        s_cmdChanged;
+
+#define CK(p, b) { p, b }
+static const TitleCmdKey k_reward50[24] = {
+    CK(0,7), CK(0,3), CK(0,1), CK(0,9), CK(1,7), CK(0,9), CK(1,7), CK(0,9), CK(1,7), CK(1,1), CK(1,9), CK(1,3),
+    CK(1,1), CK(0,3), CK(1,1), CK(0,3), CK(0,3), CK(0,3), CK(0,3), CK(1,1), CK(1,1), CK(1,3), CK(1,3), CK(0,7) };
+static const TitleCmdKey k_reward100[24] = {
+    CK(0,1), CK(0,3), CK(0,1), CK(0,9), CK(1,7), CK(0,9), CK(1,7), CK(0,9), CK(1,7), CK(1,1), CK(1,9), CK(1,3),
+    CK(1,1), CK(0,3), CK(1,1), CK(0,3), CK(0,3), CK(0,3), CK(0,3), CK(1,1), CK(1,1), CK(1,3), CK(1,3), CK(0,1) };
+#undef CK
+
+static void titleCmd_Add(int port, int button) {
+    s_cmdChanged = true;
+    for (int i = 0; i < CMDQ_MAX - 1; i++) s_cmdQ[i] = s_cmdQ[i + 1];
+    s_cmdQ[CMDQ_MAX - 1].port = port;
+    s_cmdQ[CMDQ_MAX - 1].button = button;
+}
+
+/* CCommandQueue::CheckCommand: índice do comando (0 = 50%, 1 = 100%) ou -1 */
+static int titleCmd_Check(void) {
+    static const TitleCmdKey* const sets[2] = { k_reward50, k_reward100 };
+    if (!s_cmdChanged) return -1;
+    s_cmdChanged = false;
+    for (int i = 0; i < 2; i++) {
+        if (memcmp(sets[i], &s_cmdQ[CMDQ_MAX - 24], sizeof(TitleCmdKey) * 24) == 0) {
+            memset(s_cmdQ, 0, sizeof(s_cmdQ));
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* UnlockRewards (title.cpp:383): bits de Nx2Stat.bmUnlock = modo | 0x40 (unlock) | 0x80 (reveal) */
+#define RN (0x01 | 0x40 | 0x80)
+#define RH (0x02 | 0x40 | 0x80)
+#define RC (0x04 | 0x40 | 0x80)
+#define RD (0x08 | 0x40 | 0x80)
+#define RM (0x10 | 0x40 | 0x80)
+#define REWARD_CLR_MISSION_BASE 43   /* usbmanager.h: RATE_BASE 32, RATE_END 42, MISSION_BASE 43 */
+static int titleSongIdx(int track) {   /* GetSongRealIndex */
+    for (int i = 0; i < SONG_TABLE_COUNT; i++) if ((int)g_songTable[i].id == track) return i;
+    return -1;
+}
+static void titleUnlockRewards(int cnt) {
+    static const struct { int bmMode, songNo; } t[] = {
+        {RH,0xE55},{RH,0xEE24},{RH,0xE70},{RH,0xE60},{RD,0xE52},{RD,0xE60},{RM,0xE70},{RC,0xE60},{RC,0xE52},{RH,0xEE03},
+        {RC,0xED29},{RN,0xEE13},{RC,0xE70},{RD,0xEE03},{RH,0xE52},{RH,0xED29},{RM,0xE55},{RC,0xE55},{RC,0xEE23},{RH,0xEE13},
+        {RM,0xEE14},
+        {RH|RC,0xE303},{RH|RM,0xE826},{RC|RM,0xEE15},{RH|RC|RM,0xE76},{RH|RC|RM,0xE59},{RC|RM,0xEE03},{RH|RC|RD,0xEE12},
+        {RH|RC|RD,0xE54},{RH|RC|RD,0xED21},{RC|RD|RM,0xEE13},{RM,0xEE10},{RM,0xED18},{RC,0xEE28},{RM,0xE53},{RM,0xED29},{RM,0xE52},
+    };
+    Nx2Stat* ps = &g_nx2Opt.m_Stat;
+    for (int a = 0; a < (int)(sizeof(t) / sizeof(t[0])) && a < cnt; a++) {
+        int si = titleSongIdx(t[a].songNo);
+        if (si >= 0 && si < NX2_SONG_MAX) {
+            ps->bmUnlock[si] |= (char)t[a].bmMode;
+            ps->bWMEventClear[REWARD_CLR_MISSION_BASE + a] = true;
+        } else Log_Print("TITLE: reward %d: musica 0x%X nao esta na tabela\n", a, t[a].songNo);
+    }
+}
+
+/* MachineMileageReward (select_mission.cpp:1847). song < 0x100 = barricada (BARI_*) */
+static void titleMachineMileageReward(void) {
+    static const struct { int mileage, song, mode; } t[] = {
+        {16000,0xE72,RN},{32000,0xE74,RN},{48000,0xE72,RH},{64000,0xE72,RD},{80000,0xE53,RN},{96000,0xE60,RD},
+        {112000,4,0},{128000,0xED08,RD},{144000,0xE71,RH},{160000,0xE74,RH},{176000,0xE74,RD},{192000,0xED12,RD},
+        {208000,3,0},{224000,0xE53,RD},{240000,0xED29,RH},{256000,0xE57,RH},{272000,0xE58,RH},{288000,0xED29,RD},
+        {304000,1,0},{320000,0xE51,RH},{336000,0xE56,RH},{352000,0xE53,RH},{368000,0xE51,RD},{384000,0xEE14,RC},
+        {400000,11,0},{416000,0xED21,RN},{432000,0xED13,RC},{448000,0xEE14,RM},{464000,0xE71,RC},{480000,0xE57,RD},
+        {496000,0xED13,RM},{512000,2,0},{528000,0xED29,RC},{544000,0xE54,RM},{560000,0xEE24,RH},{576000,0xE53,RC},
+        {592000,0xEE23,RC},{608000,9,0},{624000,0xE404,RC},{640000,0xEE24,RC},{656000,0xE73,RC},{672000,0xEE03,RD},
+        {688000,0xE58,RC},{704000,0xEE03,RC},{720000,0xE404,RM},{736000,0xEE23,RM},{752000,0xE58,RM},{768000,0xEE03,RM},
+        {784000,0xE50,RC},{800000,0xE50,RM},{1000000,8,0},{1600000,10,0},
+    };
+    Nx2Stat* ps = &g_nx2Opt.m_Stat;
+    for (int a = 0; a < (int)(sizeof(t) / sizeof(t[0])); a++) {
+        if (g_nx2Opt.g_MileageTotal < t[a].mileage) continue;
+        if (t[a].song < 0x100) { ps->bWMBarricadeClear[t[a].song] = true; continue; }
+        int si = titleSongIdx(t[a].song);
+        if (si >= 0 && si < NX2_SONG_MAX) ps->bmUnlock[si] |= (char)t[a].mode;
+        else Log_Print("TITLE: mileage %d: musica 0x%X nao esta na tabela\n", t[a].mileage, t[a].song);
+    }
+}
+#undef RN
+#undef RH
+#undef RC
+#undef RD
+#undef RM
+
+/* CTitle::ProcessCmd (title.cpp:451) — ativo aqui, comentado no nx2src */
+static void titleProcessCmd(int cmd) {
+    Nx2Stat* ps = &g_nx2Opt.m_Stat;
+    for (int a = 0; a < NX2_MISSION_MAX; ++a) ps->iWMChallenge[a] = 0x7FFFFFFF;
+    if (cmd == 0) {
+        Coin_Clear();
+        if (g_nx2Opt.g_MileageTotal < 400000) g_nx2Opt.g_MileageTotal = 400000;
+        titleUnlockRewards(21);
+    } else if (cmd == 1) {
+        Coin_Clear();
+        if (g_nx2Opt.g_MileageTotal < 1600000) g_nx2Opt.g_MileageTotal = 1600000;
+        titleUnlockRewards(21 + 16);
+    }
+    titleMachineMileageReward();
+    Nx2Option_Save();
+    Log_Print("TITLE: codigo de recompensa %d (%s) aplicado, mileage=%d\n", cmd, cmd ? "100%" : "50%", g_nx2Opt.g_MileageTotal);
+}
+
+/* CTitle::ProcessInput (333): só com exatamente 62 créditos (Coin_GetCredits devolve 99 em FREE PLAY/EVENT) */
+static void titleCmd_Input(void) {
+    static const struct { int pad, bn; } keys[5] = { {PAD_DL,1}, {PAD_UL,7}, {PAD_C,5}, {PAD_UR,9}, {PAD_DR,3} };
+    if (Coin_GetCredits() != 62) return;
+    for (int p = 0; p < 2; p++)
+        for (int k = 0; k < 5; k++)
+            if (Input_IsPadHit(p, keys[k].pad)) titleCmd_Add(p, keys[k].bn);
+    int k = titleCmd_Check();
+    if (k != -1) {
+        Audio_Play(g_waveSoundIds[SND_2_1], false);   /* Effect("EFF_HIDDEN_SELECTED") */
+        titleProcessCmd(k);
+    }
+}
+
 static void intro_open(const char* rel, bool loop) {
     char path[MAX_PATH];
     snprintf(path, sizeof(path), "%s/%s", g_game.currentDirectory, rel);
@@ -289,6 +425,7 @@ void Gamestate_UpdateIntro(float dt) {
          * P1 (bit 0x4 de [0x568FE8]) ou do P2 (bit 0x400) entra o jogador:
          * consome crédito (0x41FEE0), liga o bit em [0x568FF4] e toca
          * WAVE/2-1.wav ([0xA6D304], carregado em 0x4258A6). */
+        titleCmd_Input();   /* NX2 CTitle::ProcessInput/Run: códigos de recompensa (só com 62 créditos) */
         if (Coin_HasCredit()) {
             if (!(g_titleJoined & 1) && Input_IsPadHit(0, PAD_C)) {
                 Coin_ConsumeCredit();

@@ -52,6 +52,24 @@ static bool s_nxMission;
 
 static uint8_t nxCell(uint16_t v)
 {
+    /* Item (Attr & 7 == 1, com bNeedCheck): o byte alto e o Id = tipo*4 + 3 (banco de julgamento 3). tipo 0..20 indexa k_item de
+     * gameplay.c (act shi cha acc wea min min sma dra bon vel ran 3x 4x 8x 1x pot ud rd dd ld) -> codigo 0x14 + tipo.
+     * Confirmado nos charts EF/EE: ids 3,7,..,83 (EF022: 71 = ud, 79 = dd; EF043: 23 = mina; EF074: 67 = pot). Antes caia no
+     * default e o item sumia (Sandglass "9<=Item" nunca contava). Attr & 7 == 2 (0xB2/0xF2) continua sem decodificar [hipotese]. */
+    if (s_nxMission && (v & 7) == 1 && (v & 0x80)) {
+        unsigned t = (unsigned)(v >> 10);
+        return (t <= 20) ? (uint8_t)(0x14 + t) : 0;
+    }
+    /* Item visivel SEM bNeedCheck (0x71..): enfeite, desenhado e nunca coletado/contado (EF023: 9 Actions por linha ao redor do G).
+     * Codigo = 0x80 | (0x14 + tipo); o gameplay (misExtractRows) separa o bit 0x80 */
+    if (s_nxMission && (v & 7) == 1 && !(v & 0x80) && (v & 0x30)) {
+        unsigned t = (unsigned)(v >> 10);
+        return (t <= 20) ? (uint8_t)(0x80 | (0x14 + t)) : 0;
+    }
+    if (s_nxMission && (v & 7) == 2 && (v & 0x80)) {
+        unsigned t = (unsigned)(v >> 10);
+        return (t < 5) ? (uint8_t)(0x29 + t) : 0;
+    }
     if (s_nxMission && (v & 7) == 3) {
         bool chk = (v & 0x80) != 0, vis = (v & 0x30) != 0;
         if (!chk) return vis ? 0x0d : 0;
@@ -66,16 +84,68 @@ static uint8_t nxCell(uint16_t v)
     }
 }
 
+/* Special (Attr & 7 == 2, bNeedCheck) do charts de missao: Id 0 = G, 1 = W (step.h: G 0x03F2, W 0x07F2). Vira o codigo 0x29 + Id; o
+ * gameplay o desenha como o item Action e, ao pisar, soma m_dv[G/W] e escolhe a divisao (playengine.cpp JudgeSpecial) */
+/* nxCell: ver abaixo */
+
 /* colunas -> StepHalf; HF (6 colunas) ocupa CN1 UR1 DR1 DL2 UL2 CN2 = indices 2..7 [hipotese] */
 static void nxFillRow(StepRow* r, const uint16_t* c, int cols)
 {
     uint8_t v[10] = { 0 };
     if (cols == 6) { for (int i = 0; i < 6; i++) v[2 + i] = nxCell(c[i]); }
     else            { for (int i = 0; i < cols && i < 10; i++) v[i] = nxCell(c[i]); }
-    for (int i = 0; i < cols && i < 10; i++) if (nxCell(c[i])) { r->idBank = (uint8_t)(c[i] >> 8); break; }   /* Id_Bank: byte alto da celula */
+    for (int i = 0; i < cols && i < 10; i++) if (nxCell(c[i]) && nxCell(c[i]) < 0x14) { r->idBank = (uint8_t)(c[i] >> 8); break; }   /* item (>= 0x14): o Id e o tipo, nao o banco */   /* Id_Bank: byte alto da celula */
+    /* Id_Bank por coluna (skin da nota = >> 2, nx2src playengine.cpp:2756). So Normal/Long (Attr & 7 >= 3): no Item o Id e o tipo do item */
+    for (int i = 0; i < cols && i < 10; i++) {
+        int d = (cols == 6) ? 2 + i : i;
+        r->noteBank[d] = ((c[i] & 7) >= 3) ? (uint8_t)(c[i] >> 8) : 0;
+        if (s_nxMission && (c[i] & 7) == 3) { int vv = (c[i] >> 4) & 3; r->noteVis[d] = (vv == 1 || vv == 2) ? (uint8_t)vv : 0; }   /* 0x63 = bDrawBegin = Vanish */
+    }
     r->half1.dl = v[0]; r->half1.ul = v[1]; r->half1.cn = v[2]; r->half1.ur = v[3]; r->half1.dr = v[4];
     if (cols == 5) r->half2 = r->half1;   /* single: P2 le a mesma metade (como no .SEE) */
     else { r->half2.dl = v[5]; r->half2.ul = v[6]; r->half2.cn = v[7]; r->half2.ur = v[8]; r->half2.dr = v[9]; }
+}
+
+/* Secao com M > 1 blocos = DIVISION (nx2src step.h Block::nDiv, CStep::SetDivision). Cada bloco e um ramo; DivInfo (bloco+0x14)
+ * = int Min[10] + int Max[10] por tipo (eStepG = 5, eStepW = 6, ...). So os blocos COM DivInfo concorrem (JudgeSpecial). Os ramos
+ * devem ter o mesmo numero de linhas (EF023: 4 x 536); senao a pagina e ignorada. */
+static void nxAddDivPage(const uint8_t* b, size_t len, uint32_t so, uint32_t M, uint32_t row0, uint32_t prev, uint32_t cols, uint32_t n, StepChart* ch)
+{
+    bool ok = true;
+    if (M < 2 || M > STEP_MAX_BLOCK_X || ch->divPageCount >= STEP_DIV_MAX_PAGES || n == 0) return;
+    StepRow* br[STEP_MAX_BLOCK_X] = { 0 };
+    int32_t cond[STEP_MAX_BLOCK_X][20];
+    memset(cond, 0, sizeof(cond));
+    for (uint32_t k = 0; k < M && ok; k++) {
+        uint32_t bo = rd32(b, len, so + 4 + 4 * k, &ok);
+        if (!ok || bo + 0x20 > len || rd32(b, len, bo + 0x1C, &ok) != n || !ok) { ok = false; break; }
+        br[k] = (StepRow*)calloc(n, sizeof(StepRow));
+        if (!br[k]) { ok = false; break; }
+        for (uint32_t l = 0; l < n; l++) {
+            uint32_t ro = rd32(b, len, bo + 0x20 + 4 * l, &ok);
+            if (!ok) break;
+            if (ro == 0 || ro + 2u * cols > len) continue;
+            uint16_t c[10];
+            memcpy(c, b + ro, 2 * cols);
+            nxFillRow(&br[k][l], c, (int)cols);
+        }
+        uint32_t di = rd32(b, len, bo + 0x14, &ok);
+        if (ok && di && di + 80 <= len) {
+            for (int q = 0; q < 10; q++) {
+                int32_t mn, mx;
+                memcpy(&mn, b + di + 4 * q, 4); memcpy(&mx, b + di + 40 + 4 * q, 4);
+                cond[k][2 * q] = mn; cond[k][2 * q + 1] = mx;
+            }
+        }
+    }
+    if (!ok) { for (uint32_t k = 0; k < M; k++) free(br[k]); return; }
+    int pg = ch->divPageCount++;
+    ch->divPages[pg].branchCount = (int)M;
+    ch->divPages[pg].rowStart = row0;
+    ch->divPages[pg].prevStart = prev;
+    ch->divPages[pg].rowCount = n;
+    for (uint32_t k = 0; k < M; k++) { ch->divPages[pg].branchRows[k] = br[k]; memcpy(ch->divPages[pg].cond[k], cond[k], sizeof(cond[k])); }
+    Log_Print("NX10: secao em %u: DIVISION com %u ramos x %u linhas\n", row0, M, n);
 }
 
 static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
@@ -108,7 +178,7 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
     if (!ch->segments) { free(rows); ch->rows = NULL; return false; }
     ch->segmentCap = nSec;
 
-    uint32_t row0 = 0, nseg = 0, merged = 0;
+    uint32_t row0 = 0, nseg = 0, merged = 0, prevRow0 = 0;
     int notes = 0;
     for (uint32_t s = 0; s < nSec; s++) {
         uint32_t so = rd32(b, len, 16 + 4 * s, &ok), bo = rd32(b, len, so + 4, &ok);
@@ -155,6 +225,11 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
             ch->segments[nseg - 1].rowCount += n;   /* estourou: o resto fica no ultimo (log abaixo) */
             merged++;
         }
+        if (s_nxMission) {
+            uint32_t M = rd32(b, len, so, &ok);
+            if (ok && M > 1) nxAddDivPage(b, len, so, M, row0, prevRow0, cols, n, ch);
+        }
+        prevRow0 = row0;
         row0 += n;
     }
     if (!ok || nseg == 0) { free(rows); free(ch->segments); ch->rows = NULL; ch->segments = NULL; return false; }

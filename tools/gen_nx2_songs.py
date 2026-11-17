@@ -130,7 +130,7 @@ def main():
     L.append("};")
     L.append("")
     L.append("/* campos do SongList_t que o TrackEntry da NX nao tem (mesma ordem de g_songTable) */")
-    L.append("const Nx2SongExtra g_nx2SongExtra[SONG_TABLE_COUNT] = {")
+    L.append("Nx2SongExtra g_nx2SongExtra[SONG_TABLE_COUNT] = {")
     for i, s in enumerate(songs):
         L.append("    { %s, { %s }, %d, { %s } }, /* %d */" % (", ".join(str(x) for x in s["fl"]),
                  ", ".join(str(x) for x in s["mplay"]), s["mileage"], ", ".join(str(x) for x in s["modemil"]), i))

@@ -169,7 +169,7 @@ O jogo sobe duas pastas a partir da pasta do jogo e procura versões anteriores 
 começo do nome da pasta. Vale a mais próxima que tiver o arquivo.
 
 ```
-E:\18_nx\game      <- o NX (pasta do jogo)
+E:\20_nx2\game     <- o NX2 (pasta do jogo)
 E:\17_zero\game    <- procurada primeiro
 E:\16_exc2\game
 E:\15_exc\game

@@ -187,6 +187,7 @@ static uint32_t g_lastPosMs;
 static int g_lastNoteRow;
 static bool g_hasAudio;
 static bool g_autoplay;
+static bool g_showStats;   /* F6: g_bDisplayStatistics (nx2src playengine.cpp:91) */
 bool g_gradeCheat = false;   /* F12 no modo debug (clear cheat do NX2) */
 static bool g_autoPanel[10]; // per-panel autoplay: 0-4 P1, 5-9 P2
 static bool s_apDemo;        // g_autoPanel[] foi ligado pela demo (desfeito no Gameplay_Start seguinte sem demo)
@@ -437,6 +438,14 @@ static bool g_misHiddenRow(int p, int ri) {
     return g_misHidRow && (g_misHidRow[ri] & (1u << p));
 }
 
+/* Faixa do fade Appear/Vanish no y do port (centro da seta; receptor em 65). Era fixa: 122 + 84 (Exceed).
+ * NX2 (piu 0x8076776..0x8076787 e playengine.cpp:2726): vfade = (256 - scr_y) / 60 com scr_y = 383 - y*ratio (receptor em Y para cima);
+ * o centro da seta fica 32 acima da origem do sprite -> scr_y = 448 - y -> vfade = (y - 192) / 60: some entre y 252 e 192 (meio da tela). */
+static float nxFadeA(void) { return (g_chart && g_chart->isNX10) ? 192.0f : 122.0f; }
+static float nxFadeW(void) { return (g_chart && g_chart->isNX10) ? 60.0f : 84.0f; }
+
+static void misExtractRows(uint32_t r0, uint32_t r1, int* n, int* hiddenRows);
+static void misTotalsAndSprites(const int* n);
 static void misExtract(void)
 {
     free(g_misSpec); g_misSpec = NULL;
@@ -453,13 +462,20 @@ static void misExtract(void)
     g_misSpec = (uint8_t*)calloc((size_t)g_chart->rowCount * 10, 1);
     if (!g_misSpec) return;
     g_misHidRow = (uint8_t*)calloc((size_t)g_chart->rowCount, 1);
+    int hiddenRows = 0, n[0x30] = { 0 };
+    misExtractRows(0, g_chart->rowCount, n, &hiddenRows);
+    misTotalsAndSprites(n);
+}
+
+/* era: o laço abaixo ficava dentro de misExtract; separado para extrair também as linhas de um ramo Division (NX2 JudgeSpecial) */
+static void misExtractRows(uint32_t r0, uint32_t r1, int* n, int* hiddenRows)
+{
     static const uint8_t k_attr[0x30] = {   /* 0x8142fa0 */
         0x00, 0x09, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x00, 0x00, 0x00, 0x19, 0x19, 0x19, 0x08, 0x21, 0x48,
         0x69, 0x00, 0x00, 0x00, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a,
         0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
     bool dnMis = isDNMode();
-    int hiddenRows = 0, n[0x30] = { 0 };
-    for (uint32_t r = 0; r < g_chart->rowCount; r++) {
+    for (uint32_t r = r0; r < r1 && r < g_chart->rowCount; r++) {
         uint8_t* h[2] = { (uint8_t*)&g_chart->rows[r].half1, (uint8_t*)&g_chart->rows[r].half2 };
         bool hid = false;
         /* máscara por jogador (0x806fb5d), com as notas ainda originais */
@@ -477,18 +493,23 @@ static void misExtract(void)
         for (int k = 0; k < 2; k++)
             for (int i = 0; i < 5; i++) {
                 uint8_t v = (uint8_t)(h[k][i] & 0x7f);
-                if (v < 0x0d || v > 0x28 || (v > 0x10 && v < 0x14)) continue;
+                uint8_t dec = (uint8_t)(h[k][i] & 0x80);   /* item enfeite (step_nx.c): desenhado, nunca coletado nem contado */
+                if (v < 0x0d || v > 0x2d || (v > 0x10 && v < 0x14)) continue;   /* 0x29..0x2d: Special G, W, A, B, C (Division) */
                 if (v == 0x1f) {   /* ran: item aleatório na carga (0x807273a, rand() % 10, tabela 0x810fa80) */
                     static const uint8_t k_ran[10] = { 0x18, 0x19, 0x24, 0x23, 0x1e, 0x20, 0x21, 0x22, 0x25, 0x27 };
                     v = k_ran[rand() % 10];   /* wea min pot 1x vel 3x 4x 8x ud dd */
                 }
-                g_misSpec[r * 10 + k * 5 + i] = v;
-                n[v]++;
+                g_misSpec[r * 10 + k * 5 + i] = (uint8_t)(v | dec);
+                if (!dec && n && (k == 0 || dnMis || !g_chart->isNX10)) n[v]++;   /* .NX single: half2 e copia de half1 (step_nx.c), contar uma vez */
                 if (v == 0x0e || v == 0x10) { h[k][i] = 1; hid = true; }
                 else h[k][i] = 0;
             }
-        if (hid) hiddenRows++;
+        if (hid && hiddenRows) (*hiddenRows)++;
     }
+}
+
+static void misTotalsAndSprites(const int* n)
+{
     /* totais (all*): o original soma ao coletar; aqui é o total do chart */
     for (int p = 0; p < 2; p++) {
         /* era: g_nxMis[p].allHidden = hiddenRows;
@@ -635,6 +656,44 @@ static void divApplyBranch(int p, int hitRow)
     if ((uint32_t)np < g_chart->segmentCount)
         g_chart->segments[np].speed = g_chart->divPages[np].speed[chosen];
     Log_Print("DIV: P%d W=%d G=%d -> pagina %d ramo %d\n", p + 1, g_divW[p], g_divG[p], np, chosen);
+}
+
+/* NX2 JudgeSpecial (playengine.cpp:3121..3161): G/W pisado soma em m_dv[5 + Id] (por jogador, acumulado) e, para a seção SEGUINTE à da
+ * nota, o último bloco COM DivInfo cujas faixas [Min,Max] (as 10, 0/0 = ignorada) contêm m_dv vira o ativo (SetDivision); nenhum
+ * casa -> fica o atual. As linhas do ramo substituem as da seção no chart tocável (todos os ramos têm o mesmo número de linhas). */
+static int g_nxDv[2][10];
+static int g_nxDivCur[STEP_DIV_MAX_PAGES];
+static void nxDivSpecialHit(int p, int id, int hitRow)
+{
+    if (!g_chart || !g_chart->isNX10 || id < 0 || id > 4) return;
+    g_nxDv[p][5 + id]++;
+    for (int i = 0; i < g_chart->divPageCount; i++) {
+        if ((uint32_t)hitRow < g_chart->divPages[i].prevStart || (uint32_t)hitRow >= g_chart->divPages[i].rowStart) continue;
+        int chosen = -1;
+        for (int br = 0; br < g_chart->divPages[i].branchCount && br < 10; br++) {
+            if (!g_chart->divPages[i].branchRows[br]) continue;
+            const int32_t* c = g_chart->divPages[i].cond[br];
+            bool has = false, ok = true;
+            for (int q = 0; q < 10; q++) {
+                int mn = c[2 * q], mx = c[2 * q + 1];
+                if (!mn && !mx) continue;
+                has = true;
+                if (g_nxDv[p][q] < mn || mx < g_nxDv[p][q]) { ok = false; break; }
+            }
+            if (has && ok) chosen = br;
+        }
+        Log_Print("DIV(NX): P%d G=%d W=%d -> seção em %u, ramo %d (atual %d)\n", p + 1, g_nxDv[p][5], g_nxDv[p][6], g_chart->divPages[i].rowStart, chosen, g_nxDivCur[i]);
+        if (chosen < 0 || chosen == g_nxDivCur[i]) continue;
+        uint32_t s = g_chart->divPages[i].rowStart, n = g_chart->divPages[i].rowCount;
+        if (s + n > g_chart->rowCount) continue;
+        memcpy(&g_chart->rows[s], g_chart->divPages[i].branchRows[chosen], n * sizeof(StepRow));
+        if (g_misSpec) {
+            memset(&g_misSpec[s * 10], 0, (size_t)n * 10);
+            if (g_misHidRow) memset(&g_misHidRow[s], 0, n);
+            misExtractRows(s, s + n, NULL, NULL);
+        }
+        g_nxDivCur[i] = chosen;
+    }
 }
 
 static int getRowAtTime(double t)
@@ -829,9 +888,9 @@ static void nxFieldBegin(void)
         glMatrixMode(GL_PROJECTION);
         glPushMatrix();
         glLoadIdentity();
-        /* Drop + NX (playengine.cpp:2100): inclinação oposta (R(-120) em vez de R(-60)) com a pista virada = a tela espelhada na vertical;
-         * como espelho em tela (hipótese: não conferido contra o piu), aplicado depois da projeção */
-        if (g_game.cmdDrop && nx) glScalef(1.0f, -1.0f, 1.0f);
+        /* era: if (g_game.cmdDrop && nx) glScalef(1.0f, -1.0f, 1.0f);   (espelho em tela, hipótese)
+         * Drop + NX (playengine.cpp:2109..2115): S3DSetProjection zera a modelview, então o Translate(0,480)+Scale(1,-1) de 2069 se perde;
+         * o original usa T(0,480) + R(-120) em vez de R(-60) (abaixo) */
         glFrustum(-t * 640.0 / 480.0, t * 640.0 / 480.0, -t, t, n, f);
         glTranslatef(-320.0f, -240.0f, 0.0f);
         glMatrixMode(GL_MODELVIEW);
@@ -839,7 +898,9 @@ static void nxFieldBegin(void)
         glLoadIdentity();
         glTranslatef(0.0f, 0.0f, (float)-d);   /* = gluLookAt(0,0,d, 0,0,0, 0,1,0) */
         if (nx) {
-            glRotatef(-60.0f, 1.0f, 0.0f, 0.0f);
+            /* playengine.cpp:2109..2115: default + Drop = T(0,480) R(-120); com 180 + Drop (2088) continua R(-60) e Scale(1.5,-1.5) */
+            if (g_game.cmdDrop && !ua) { glTranslatef(0.0f, 480.0f, 0.0f); glRotatef(-120.0f, 1.0f, 0.0f, 0.0f); }
+            else glRotatef(-60.0f, 1.0f, 0.0f, 0.0f);
             glTranslatef(320.0f, 240.0f, 0.0f);
             glScalef(1.5f, ua ? -1.5f : 1.5f, 1.5f);
             glTranslatef(-320.0f, -240.0f, 0.0f);
@@ -1185,6 +1246,7 @@ static int g_noteExplodeFrame[2][MAX_PANELS]; // explosion frame counter 0..15
 static void holdHitFx(int player, int pan, int row);
 static bool rowOnlyLong(int player, int row);
 static void nxLoadSkins(void);
+static void nxLoadNoteSkins(void);
 static int g_blindTimer[2];
 static int g_prevBlindRow;
 static int g_lastPerfectRow[2][MAX_PANELS];
@@ -1535,7 +1597,9 @@ static bool loadChartForSong(int songId, int diffTier, const char* modeName)
         g_divW[p] = g_divG[p] = 0;
         g_divLastPage[p] = -1;
     }
-    if (g_chart->divPageCount > 0) {
+    memset(g_nxDv, 0, sizeof(g_nxDv));
+    memset(g_nxDivCur, 0, sizeof(g_nxDivCur));
+    if (g_chart->divPageCount > 0 && !g_chart->isNX10) {   /* .NX: a Division das missões é o nxDivSpecialHit (g_misSpec) */
         for (int p = 0; p < 2; p++)
             g_divSpec[p] = (uint8_t*)calloc((size_t)g_chart->rowCount * 5, 1);
         divExtractSpecials(0, g_chart->rowCount);
@@ -1943,11 +2007,18 @@ static double holdLeadSec(bool earlyFamily)
 /* NX2 m_Stat[bank]: o chart .NX marca cada nota com um banco (Id_Bank & 3); a linha toda é de um banco só */
 int g_nxBankJudge[2][3][5], g_nxBankTotal[2][3], g_nxBankMaxCombo[2][3], g_nxBankMaxMissCombo[2][3];
 static int g_nxBankCombo[2][3], g_nxBankMissCombo[2][3];
+/* F6 (statistics): Score por banco (m_Stat[bank].Score, o total fica em g_game.stats.score) e
+ * m_Stat[3].TotalLongNoteNum (linha só de long julgada sem MISS, playengine.cpp:3229) */
+static int g_nxBankScore[2][3], g_nxTotalLong[2];
+static bool s_rowLong;   /* a linha em julgamento é só de long (consumido por bankCount) */
 static int s_rowBank;
 static void bankCount(int p, JudgeType jt)
 {
-    int b = s_rowBank & 3;
+    /* era: int b = s_rowBank & 3;  (sem MULTIBANK o original zera o banco das notas no load: step.cpp:932, m_bSingleBank) */
+    int b = g_nxMods.multiBank ? (s_rowBank & 3) : 0;
+    bool rowLong = s_rowLong; s_rowLong = false;
     if (b > 2 || jt < JT_PERFECT || jt > JT_MISS) return;
+    if (rowLong && jt != JT_MISS) g_nxTotalLong[p]++;
     g_nxBankJudge[p][b][jt - JT_PERFECT]++;
     g_nxBankTotal[p][b]++;
     if (jt == JT_PERFECT || jt == JT_GREAT) { g_nxBankCombo[p][b]++; g_nxBankMissCombo[p][b] = 0; }
@@ -1960,6 +2031,8 @@ static void bankCount(int p, JudgeType jt)
 
 static void applyRowJudgment(int p, JudgeType jt)
 {
+    uint32_t scoreBefore = g_game.stats.score[p];
+    int bankSc = g_nxMods.multiBank ? (s_rowBank & 3) : 0;
     bankCount(p, jt);
     switch (jt) {
     case JT_PERFECT:
@@ -1991,6 +2064,10 @@ static void applyRowJudgment(int p, JudgeType jt)
         g_game.stats.missCombo[p]++;
         break;
     default: return;
+    }
+    if (bankSc <= 2) {   /* m_Stat[bank].Score (nunca negativo, playengine.cpp:3388) */
+        g_nxBankScore[p][bankSc] += (int)(g_game.stats.score[p] - scoreBefore);
+        if (g_nxBankScore[p][bankSc] < 0) g_nxBankScore[p][bankSc] = 0;
     }
     g_judgeDisplayType[p] = jt;
     g_judgeDisplayTimer[p] = 0.6f;
@@ -2157,7 +2234,7 @@ static void judgeRows(int p)
                     g_tailGhost[p][pan] = ri;                  /* extra: ver g_tailGhost */                g_holdRows[p][pan] = (v == NT_HOLD_T) ? -1 : ri;
                 g_lastPerfectRow[p][pan] = ri;
             } else {
-                g_zHit[p][ri] |= (uint16_t)(1u << pan);
+                g_zHit[p][ri] |= (uint16_t)(1u << pan) | 0x8000;   /* 0x8000: a linha tem tap (F6: TotalLongNoteNum) */
                 if (g_zRowJ[p][ri] < (int8_t)jt) g_zRowJ[p][ri] = (int8_t)jt;
                 if (!autoHit) {   /* distância NX: cedo |dt|, tarde dt - Delay (0x80701a1) */
                     double dv = diff <= 0.0 ? -diff : diff - 0.0416666679;
@@ -2186,6 +2263,7 @@ static void judgeRows(int p)
                         }
                 }
                 s_rowBank = g_chart->rows[ri].idBank;
+                s_rowLong = !(g_zHit[p][ri] & 0x8000);   /* bit 15 = tap pisado na linha */
                 applyRowJudgment(p, jt);
                 if (g_misHiddenRow(p, ri) && jt != JT_MISS) g_nxMis[p].hidden++;   /* 0x806fb8e */
             }
@@ -2219,6 +2297,7 @@ static void judgeRows(int p)
         s_rowBank = g_chart->rows[ri].idBank;
         if (missed) { if (!g_misHiddenRow(p, ri)) applyRowJudgment(p, JT_MISS); }
         else if (g_zRowJ[p][ri]) {
+            s_rowLong = !(g_zHit[p][ri] & 0x8000);
             applyRowJudgment(p, rowResult(p, ri));   /* era: (JudgeType)g_zRowJ[p][ri] */
             if (g_misHiddenRow(p, ri)) g_nxMis[p].hidden++;
         }
@@ -2233,6 +2312,13 @@ static void judgeRows(int p)
             for (int pan = 0; pan < panCount; pan++) {
                 int col = dn ? pan : pan + (p ? 5 : 0);
                 uint8_t s = g_misSpec[ri * 10 + col];
+                if (s == 0x29 || s == 0x2a) {   /* Special G / W (Division): sem judge/score/item; soma m_dv e escolhe o ramo */
+                    if (!hitB[pan] && !(g_autoPanel[pan] && diff >= 0.0)) continue;
+                    g_misSpec[ri * 10 + col] = 0;
+                    noteExplode(p, pan, ri);
+                    nxDivSpecialHit(p, s - 0x29, ri);
+                    continue;
+                }
                 if (s < 0x14 || s > 0x28 || !hitB[pan]) continue;
                 JudgeType jt = evaluateTiming(diff);
                 if (jt == JT_MISS || jt == JT_NONE) jt = JT_BAD;
@@ -2737,6 +2823,22 @@ static void processHolds(void)
                         if (isHD) clearHDPanel(&g_chart->rows[ri], panel);
                         else if (dnAP) clearDNPanel(&g_chart->rows[ri], panel);
                         else clearPanel(&g_chart->rows[ri], panel, p);
+                        /* Re-aperto de um long solto no meio: o trecho já perdido (corpo
+                         * HOLD_B / cabeça HOLD_H não consumidos, antes de 'ri') seguia no
+                         * gráfico e era desenhado como corpo órfão por cima do hold
+                         * recapturado — os sprites do long continuavam passando. Apaga o
+                         * resto desse mesmo long (para na 1ª nota que não é corpo/cabeça). */
+                        if (val == NT_HOLD_B) {
+                            for (int kr = ri - 1; kr >= 0; kr--) {
+                                uint8_t kv = isHD ? getNoteHD(&g_chart->rows[kr], panel) : (dnAP ? getDNPanelValue(&g_chart->rows[kr], panel) : getPanelValue(&g_chart->rows[kr], panel, p));
+                                if (kv == 0) continue;
+                                if (kv != NT_HOLD_B && kv != NT_HOLD_H) break;
+                                if (isHD) clearHDPanel(&g_chart->rows[kr], panel);
+                                else if (dnAP) clearDNPanel(&g_chart->rows[kr], panel);
+                                else clearPanel(&g_chart->rows[kr], panel, p);
+                                if (kv == NT_HOLD_H) break;
+                            }
+                        }
                         g_noteState[p][panel] = 1;
                         g_noteExplodeRow[p][panel] = ri;
                         g_noteExplodeFrame[p][panel] = 0;
@@ -2963,6 +3065,7 @@ void Gameplay_Start(int songId)
     memset(&g_game.stats, 0, sizeof(g_game.stats));
     memset(g_nxBankJudge, 0, sizeof(g_nxBankJudge)); memset(g_nxBankTotal, 0, sizeof(g_nxBankTotal));
     memset(g_nxBankMaxCombo, 0, sizeof(g_nxBankMaxCombo)); memset(g_nxBankMaxMissCombo, 0, sizeof(g_nxBankMaxMissCombo));
+    memset(g_nxBankScore, 0, sizeof(g_nxBankScore)); memset(g_nxTotalLong, 0, sizeof(g_nxTotalLong));
     memset(g_nxBankCombo, 0, sizeof(g_nxBankCombo)); memset(g_nxBankMissCombo, 0, sizeof(g_nxBankMissCombo));
     memset(s_scorePrev, 0, sizeof(s_scorePrev));
     g_game.stats.life[0]      = LIFE_INITIAL; /* source oficial: m_Gauge = 500 (era 224, ajuste visual) */
@@ -3061,6 +3164,7 @@ void Gameplay_Start(int songId)
     SongMode* mode = &g_game.songDB.modes[g_game.selectedModeIndex];
     int diffTier = g_game.selectedDifficulty;
     loadChartForSong(songId, diffTier, mode->name);
+    if (g_hexSongIds && g_songLoaded) nxLoadNoteSkins();   /* NX2 m_Skin[1..2]: precisa do chart já lido */
 
     /* 2P Single: duplicar half1 → half2 para que P2 veja os mesmos padrões de P1.
      * NUNCA fazer em DN/HD: esses modos já têm ambos os halves populados pelo chart
@@ -3333,6 +3437,10 @@ void Gameplay_Update(float dt)
         g_autoplay = true;
         for (int a = 0; a < apCount; a++)
             if (!g_autoPanel[a]) { g_autoplay = false; break; }
+
+        /* F6: painel de estatísticas (NX2 main.cpp PKS_F6 -> g_bDisplayStatistics,
+         * desenhado em CPlayEngine::JudgeStep, playengine.cpp:3289). Só GAME_DEV no original. */
+        if (!g_demoPlay && Input_IsKeyHit(VK_F6)) g_showStats = !g_showStats;
     }
 
     // Scroll speed adjustment (number keys 1-8, smooth animation) — debug only
@@ -3596,6 +3704,7 @@ void Gameplay_Update(float dt)
         if (g_judgeCnt[p] < 1000) g_judgeCnt[p]++;   /* 0x407439 */
         if (g_game.cmdFlash[p] || g_misFlash[p] > 0) g_flashCnt[p]--; else g_flashCnt[p] = 0;   /* 0x806cf97 */
         if (g_misFlash[p] > 0) g_misFlash[p]--;   /* item Flash: +0x4f0 cai 1 por quadro */
+        if (g_misWhite[p] > 0) g_misWhite[p]--;   /* +0x4ec (tela branca): cai 1 por tick de 1/60 s */
         for (int pan = 0; pan < MAX_PANELS; pan++) {
             if (g_hitTimer[p][pan] > 0)
                 g_hitTimer[p][pan]--;
@@ -4047,6 +4156,66 @@ static void nxSkinMapArrows(void)
     }
 }
 
+/* Carrega o SKINxx.DAT 'sk' num conjunto, preservando os sprites comuns que Resource_LoadFontAndArrows também escreve
+ * (bloco que ficava inline no nxLoadSkins para a skin do P2). Deixa os globais com a skin carregada: chamar nxSkinUse depois. */
+static void nxSkinLoadSet(NxSkinSet* k, int sk)
+{
+    int tex = g_fontTexId, dec = g_fontDec00Id, etc = g_fontArrowETC;
+    int m1 = g_fontSprM01, m2 = g_fontSprM02, m3 = g_fontSprM03, m4 = g_fontSprM04, m5 = g_fontSprM05;
+    int s3 = g_fontSpr03, s4 = g_fontSpr04, s5 = g_fontSpr05;
+    int w3 = g_fontSprW03, w4 = g_fontSprW04, w5 = g_fontSprW05;
+    int h3 = g_fontSprHD03, h5 = g_fontSprHD05, b1 = g_fontSprBT01, b2 = g_fontSprBT02;
+    int gs = g_fontSprGGS, gd = g_fontSprGGD;
+    char datPath[MAX_PATH];
+    snprintf(datPath, sizeof(datPath), "%s/BGA/SKIN%02d.DAT", g_game.currentDirectory, sk);
+    Resource_LoadFontAndArrows(datPath);
+    skinLoad(sk);
+    nxSkinMapArrows();
+    nxSkinSave(k, sk);
+    g_fontTexId = tex; g_fontDec00Id = dec; g_fontArrowETC = etc;
+    g_fontSprM01 = m1; g_fontSprM02 = m2; g_fontSprM03 = m3; g_fontSprM04 = m4; g_fontSprM05 = m5;
+    g_fontSpr03 = s3; g_fontSpr04 = s4; g_fontSpr05 = s5;
+    g_fontSprW03 = w3; g_fontSprW04 = w4; g_fontSprW05 = w5;
+    g_fontSprHD03 = h3; g_fontSprHD05 = h5; g_fontSprBT01 = b1; g_fontSprBT02 = b2;
+    g_fontSprGGS = gs; g_fontSprGGD = gd;
+}
+
+/* ------------------------------------------------------------------------
+ * Skin por NOTA (NX2 CPlayer::m_Skin[3]; DrawLine playengine.cpp:2756 e DrawLongNote :2611: skin = Id_Bank / nJudgeBank;
+ * explosão: m_StepAni.FadeSkin, :3222). Slot 0 = skin do jogador (s_skinSet); 1 e 2 = 2º e 3º "kX" do comando da missão.
+ * nxNoteSkinUse troca só as peças da nota (seta, long, spark, arrowf e deslocamentos); receptores e arrowp ficam com o slot 0.
+ * Não portado: x_start_interpolate do campo por skin de nota (g_skinFieldX continua o do slot 0).
+ * ---------------------------------------------------------------------- */
+static NxSkinSet s_noteSkin[3] = { { -1 }, { -1 }, { -1 } };   /* [0] não usado */
+static bool s_noteSkinOn;
+static int  s_noteSkinCur;                                     /* slot aplicado nos globais (0 = jogador) */
+
+static void nxNoteSkinUse(int p, int ri, int col)
+{
+    if (!s_noteSkinOn || !g_chart || ri < 0 || ri >= (int)g_chart->rowCount || col < 0 || col > 9) return;
+    int n = g_chart->rows[ri].noteBank[col] >> 2;
+    if (n > 2 || s_noteSkin[n].idx < 0) n = 0;
+    if (n == s_noteSkinCur) return;
+    s_noteSkinCur = n;
+    if (n == 0) { nxSkinUse(p); return; }
+    const NxSkinSet* k = &s_noteSkin[n];
+    g_skinArrows = k->skinArrows;
+    for (int i = 0; i < 5; i++) {
+        g_skinTap[i] = k->tap[i]; g_skinL1[i] = k->l1[i]; g_skinL2[i] = k->l2[i];
+        g_skinL3[i] = k->l3[i]; g_skinSpark[i] = k->spark[i]; g_skinOffX[i] = k->offX[i];
+    }
+    g_skinOffY = k->offY;
+    g_fontArrow541 = k->a541; g_fontArrow542 = k->a542; g_fontArrow543 = k->a543;
+    g_fontArrow544 = k->a544; g_fontArrow545 = k->a545;
+    g_fontArrowF = k->arrowF; g_fontSpark = k->sparkF;
+}
+
+/* volta para a skin do jogador depois de um trecho que desenhou notas */
+static void nxNoteSkinEnd(int p)
+{
+    if (s_noteSkinCur) { s_noteSkinCur = 0; nxSkinUse(p); }
+}
+
 /* Carrega a skin dos dois jogadores. A do P1 já entrou por
  * Resource_LoadFontAndArrows(SKIN do P1) na inicialização; se o P2 escolheu
  * outra, o SKINxx.DAT dele é carregado também, preservando o que é comum. */
@@ -4059,28 +4228,38 @@ static void nxLoadSkins(void)
     if (sk1 == sk0) {
         s_skinSet[1] = s_skinSet[0];
     } else {
-        /* comuns que Resource_LoadFontAndArrows também escreve */
-        int tex = g_fontTexId, dec = g_fontDec00Id, etc = g_fontArrowETC;
-        int m1 = g_fontSprM01, m2 = g_fontSprM02, m3 = g_fontSprM03, m4 = g_fontSprM04, m5 = g_fontSprM05;
-        int s3 = g_fontSpr03, s4 = g_fontSpr04, s5 = g_fontSpr05;
-        int w3 = g_fontSprW03, w4 = g_fontSprW04, w5 = g_fontSprW05;
-        int h3 = g_fontSprHD03, h5 = g_fontSprHD05, b1 = g_fontSprBT01, b2 = g_fontSprBT02;
-        int gs = g_fontSprGGS, gd = g_fontSprGGD;
-        char datPath[MAX_PATH];
-        snprintf(datPath, sizeof(datPath), "%s/BGA/SKIN%02d.DAT", g_game.currentDirectory, sk1);
-        Resource_LoadFontAndArrows(datPath);
-        skinLoad(sk1);
-        nxSkinMapArrows();
-        nxSkinSave(&s_skinSet[1], sk1);
-        g_fontTexId = tex; g_fontDec00Id = dec; g_fontArrowETC = etc;
-        g_fontSprM01 = m1; g_fontSprM02 = m2; g_fontSprM03 = m3; g_fontSprM04 = m4; g_fontSprM05 = m5;
-        g_fontSpr03 = s3; g_fontSpr04 = s4; g_fontSpr05 = s5;
-        g_fontSprW03 = w3; g_fontSprW04 = w4; g_fontSprW05 = w5;
-        g_fontSprHD03 = h3; g_fontSprHD05 = h5; g_fontSprBT01 = b1; g_fontSprBT02 = b2;
-        g_fontSprGGS = gs; g_fontSprGGD = gd;
+        nxSkinLoadSet(&s_skinSet[1], sk1);   /* era o bloco inline (movido sem alteração para nxSkinLoadSet) */
     }
+    s_noteSkinOn = false; s_noteSkinCur = 0;
+    s_noteSkin[1].idx = s_noteSkin[2].idx = -1;
     nxSkinUse(0);
     Log_Print("GP: skins P1=SKIN%02d P2=SKIN%02d\n", sk0, sk1);
+}
+
+/* NX2 m_Skin[1], m_Skin[2]: skins por nota (Id_Bank / 4). Só carrega os slots que o chart usa.
+ * Slot sem "kX" no comando = m_CurrentSkin 0 = SKIN00 (select_mission.cpp:643).
+ * Chamado DEPOIS do loadChartForSong: no nxLoadSkins o chart ainda não foi lido (era o erro da 1ª versão). */
+static void nxLoadNoteSkins(void)
+{
+    s_noteSkinOn = false; s_noteSkinCur = 0;
+    s_noteSkin[1].idx = s_noteSkin[2].idx = -1;
+    if (g_chart && g_chart->isNX10 && g_chart->rows) {
+        bool need[3] = { false, false, false };
+        for (uint32_t r = 0; r < g_chart->rowCount; r++)
+            for (int c = 0; c < 10; c++) {
+                int n = g_chart->rows[r].noteBank[c] >> 2;
+                if (n == 1 || n == 2) need[n] = true;
+            }
+        for (int n = 1; n <= 2; n++) {
+            if (!need[n]) continue;
+            int sk = (n < g_nxMods.nSkins) ? g_nxMods.skins[n] : 0;
+            if (sk < 0 || sk > 18) sk = 0;
+            nxSkinLoadSet(&s_noteSkin[n], sk);
+            s_noteSkinOn = true;
+            Log_Print("GP: skin por nota, slot %d = SKIN%02d (tiles SPR %d)\n", n, sk, g_game.sprTileCount);
+        }
+    }
+    if (s_noteSkinOn) nxSkinUse(0);
 }
 
 /* Zero 0x807ff20 (arrowp.spr ao pisar). Separado do bloco do receptor para ser
@@ -4387,11 +4566,14 @@ void Gameplay_Render(void)
 
         /* 0x806cf89..0x806d228: +0x4ec > 0 -> quadro branco 640x480 com alfa n/50,
          * antes do campo do jogador; cai 1 por quadro */
+        /* era: desenhado aqui, antes do campo do jogador (setas, julgamento, combo ficavam por cima do branco).
+         * Agora no fim de Gameplay_Render, na frente de tudo.
         if (g_misWhite[p] > 0) {
             Render_Rect(0.0f, 0.0f, 640.0f, 480.0f, 255, 255, 255, (uint8_t)(g_misWhite[p] * 255 / 50));
-            g_misWhite[p]--;
+            // era: g_misWhite[p]--;  (no render: caia a cada desenho, nao a cada tick de 1/60 s; encurtava o brilho). Agora no update.
             glColor4f(1, 1, 1, 1);
         }
+        */
         nxFieldBegin();   /* NX/UA: só receptores e setas (0x806a150 / 0x8069d20) */
         // 01.SPR receptor (g_fontSpr01) — renderiza ANTES das notas (abaixo delas)
         // Freedom: oculta o receptor completamente (sprites não são desenhados)
@@ -4544,7 +4726,7 @@ void Gameplay_Render(void)
                 /* ponta de um hold a partir da cabeça h: atravessa corpo e linhas
                  * vazias (apagadas ao passar), para em outra nota */
                 #define Z_TAIL(h, out) do { out = -1;                     for (int k_ = (h) + 1; k_ < rows; k_++) { uint8_t v_ = Z_PV(k_, panel);                         if (v_ == NT_HOLD_T) { out = k_; break; }                         if (v_ != NT_HOLD_B && v_ != 0) break; } } while (0)
-                #define Z_DRAW(h, t, isHeld) do {                     float yh = ((isHeld) ? (float)(receptorY + rh2 / 2) : Z_ROWY(h)) - g_skinOffY;                     float yt = Z_ROWY(t) - g_skinOffY;                     if ((isHeld) && yt < yh) yt = yh;                     /* era: holdDraw(panel, col, posX[panel] + g_skinOffX[col] + XM_DXP(panel, yh), yh, yt, (isHeld));                      *  yh já tem o -g_skinOffY; a seta comum usa o X sem ele (XM_DXP(panel, y)) */                     float yx_ = yh + g_skinOffY;                     /* piu 0x806ebab: alpha da linha da cabeça ([0xa7f4ac0]); segurado, [0xa7f4a8c] =                      * 0 com o vanish (+0x494 & 1, 0x806ee6b) e 1 sem */                     float za_ = 1.0f;                     if (g_game.cmdVanish[p]) {                         if (isHeld) za_ = 0.0f;                         else { za_ = (yx_ - 122.0f) / 84.0f; za_ = za_ < 0.0f ? 0.0f : (za_ > 1.0f ? 1.0f : za_); }                     }                     if (g_game.cmdAppear[p]) { float f_ = (yx_ - 122.0f) / 84.0f; f_ = f_ < 0.0f ? 0.0f : (f_ > 1.0f ? 1.0f : f_); za_ = isHeld ? 1.0f : 1.0f - f_; }                     float amh_ = g_drawAlphaMul; if (!(isHeld)) g_drawAlphaMul = amh_ * FADE_END(yt); g_hdP = (g_game.cmdSink[p] || g_game.cmdRise[p]) ? p : -1; g_hdY0 = xmY0; holdDraw(panel, col, posX[panel] + g_skinOffX[col] + XM_DXP(panel, yx_), yh, yt, (isHeld), za_); g_hdP = -1; g_drawAlphaMul = amh_; } while (0)
+                #define Z_DRAW(h, t, isHeld) do { nxNoteSkinUse(p, (h), panel); /* NX2 DrawLongNote: m_Skin[Start.Id_Bank / 4] */                    float yh = ((isHeld) ? (float)(receptorY + rh2 / 2) : Z_ROWY(h)) - g_skinOffY;                     float yt = Z_ROWY(t) - g_skinOffY;                     if ((isHeld) && yt < yh) yt = yh;                     /* era: holdDraw(panel, col, posX[panel] + g_skinOffX[col] + XM_DXP(panel, yh), yh, yt, (isHeld));                      *  yh já tem o -g_skinOffY; a seta comum usa o X sem ele (XM_DXP(panel, y)) */                     float yx_ = yh + g_skinOffY;                     /* piu 0x806ebab: alpha da linha da cabeça ([0xa7f4ac0]); segurado, [0xa7f4a8c] =                      * 0 com o vanish (+0x494 & 1, 0x806ee6b) e 1 sem */                     float za_ = 1.0f;                     if (g_game.cmdVanish[p]) {                         if (isHeld) za_ = 0.0f;                         else { za_ = (yx_ - nxFadeA()) / nxFadeW(); za_ = za_ < 0.0f ? 0.0f : (za_ > 1.0f ? 1.0f : za_); }                     }                     if (g_game.cmdAppear[p]) { float f_ = (yx_ - nxFadeA()) / nxFadeW(); f_ = f_ < 0.0f ? 0.0f : (f_ > 1.0f ? 1.0f : f_); za_ = isHeld ? 1.0f : 1.0f - f_; }                     float amh_ = g_drawAlphaMul; if (!(isHeld)) g_drawAlphaMul = amh_ * FADE_END(yt); g_hdP = (g_game.cmdSink[p] || g_game.cmdRise[p]) ? p : -1; g_hdY0 = xmY0; holdDraw(panel, col, posX[panel] + g_skinOffX[col] + XM_DXP(panel, yx_), yh, yt, (isHeld), za_); g_hdP = -1; g_drawAlphaMul = amh_; } while (0)
                 int lastTail = -1;
                 /* 1) hold segurado: cabeça no receptor (a linha dela já foi apagada) */
                 int held = g_holdRows[p][panel];
@@ -4595,6 +4777,7 @@ void Gameplay_Render(void)
             }
             #undef Z_PV
             #undef Z_ROWY
+            nxNoteSkinEnd(p);
         }
         bool holdHeldHead[MAX_PANELS] = { false };
         float holdHeadY[MAX_PANELS] = { 0 };   /* Y da cabeça do hold redesenhada (Exceed) */
@@ -4705,7 +4888,7 @@ void Gameplay_Render(void)
                         (void)sprH;
                         float bodyAlpha = 1.0f;
                         if (g_game.cmdAppear[p]) {
-                            float fade = ((y1 + totalH / 2.0f) - 122.0f) / 84.0f;
+                            float fade = ((y1 + totalH / 2.0f) - nxFadeA()) / nxFadeW();
                             fade = fade < 0.0f ? 0.0f : (fade > 1.0f ? 1.0f : fade);
                             bodyAlpha = 1.0f - fade;
                         }
@@ -4713,7 +4896,7 @@ void Gameplay_Render(void)
                             /* Thresholds derivados do PUMPY.EXE (Ghidra):
                              * _DAT_004349ac=196, _DAT_00434934=256, ref=316
                              * → fade zone 62%-81% da área de play a partir do receptor */
-                            float fade = ((y1 + totalH / 2.0f) - 122.0f) / 84.0f;
+                            float fade = ((y1 + totalH / 2.0f) - nxFadeA()) / nxFadeW();
                             bodyAlpha = fade < 0.0f ? 0.0f : (fade > 1.0f ? 1.0f : fade);
                         }
                         float cx = posX[panel] + sw / 2.0f + offX;
@@ -4835,12 +5018,12 @@ void Gameplay_Render(void)
                 }
                 float tailAlpha = 1.0f;
                 if (g_game.cmdAppear[p]) {
-                    float fade = (y - 122.0f) / 84.0f;
+                    float fade = (y - nxFadeA()) / nxFadeW();
                     fade = fade < 0.0f ? 0.0f : (fade > 1.0f ? 1.0f : fade);
                     tailAlpha = 1.0f - fade;
                 }
                 if (g_game.cmdVanish[p]) {
-                    float fade = (y - 122.0f) / 84.0f;
+                    float fade = (y - nxFadeA()) / nxFadeW();
                     tailAlpha = fade < 0.0f ? 0.0f : (fade > 1.0f ? 1.0f : fade);
                 }
                 /* X-MODE: a ponta sai na mesma chamada do corpo, com o X da
@@ -4896,8 +5079,9 @@ void Gameplay_Render(void)
                     uint8_t ms = g_misSpec[ri * 10 + col];
                     if (ms == 0x0e) continue;                         /* hidden: julgada, não desenhada */
                     if (!val && (ms == 0x0d || ms == 0x0f)) val = 1;  /* falsa: desenhada */
-                    if (!val && ms >= 0x14 && ms <= 0x28) {           /* item */
-                        int it = g_misItemSpr[ms - 0x14];
+                    /* 0x80 = item enfeite (visível sem bNeedCheck); o Special G/W (0x29/0x2a) NÃO é desenhado: seta invisível (original) */
+                    if (!val && (ms & 0x7f) >= 0x14 && (ms & 0x7f) <= 0x28) {   /* item */
+                        int it = g_misItemSpr[(ms & 0x7f) - 0x14];
                         if (it >= 0) {
                             /* 0x806ec9e: tile = [play+0x103f0], o mesmo quadro (0..5) das setas */
                             int icnt = sprTileCount(it);
@@ -4921,6 +5105,7 @@ void Gameplay_Render(void)
                 } else {
                     arrowGroup = arrowIdx;
                 }
+                if (!isHalfDouble) nxNoteSkinUse(p, ri, panel);   /* NX2 DrawLine: m_Skin[pNote->Id_Bank / 4] */
                 int arrowSpr = (arrowGroup == 0) ? g_fontArrow542 :
                                (arrowGroup == 1) ? g_fontArrow541 :
                                (arrowGroup == 2) ? g_fontArrow545 :
@@ -4941,13 +5126,26 @@ void Gameplay_Render(void)
                     float sh = (float)g_game.sprTiles[aidx].srcH;
                     float noteAlpha = 1.0f;
                     if (g_game.cmdAppear[p]) {
-                        float fade = (y - 122.0f) / 84.0f;
+                        float fade = (y - nxFadeA()) / nxFadeW();
                         fade = fade < 0.0f ? 0.0f : (fade > 1.0f ? 1.0f : fade);
                         noteAlpha = 1.0f - fade;
                     }
                     if (g_game.cmdVanish[p]) {
-                        float fade = (y - 122.0f) / 84.0f;
+                        float fade = (y - nxFadeA()) / nxFadeW();
                         noteAlpha = fade < 0.0f ? 0.0f : (fade > 1.0f ? 1.0f : fade);
+                    }
+                    /* .NX de missao: seta so com bDrawBegin (0x20, Vanish) ou so com bDrawEnd (0x10, Appear); os modificadores
+                     * Appear/Vanish limpam 0x20/0x10 (playengine.cpp:1399..1408); sem nenhum dos dois bits a seta nao e desenhada */
+                    if (!isHalfDouble && g_chart && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10) {
+                        int nvis = g_chart->rows[ri].noteVis[panel];
+                        if (nvis) {
+                            if (g_game.cmdAppear[p]) nvis &= ~2;
+                            if (g_game.cmdVanish[p]) nvis &= ~1;
+                            if (!nvis) continue;
+                            float vf = (y - nxFadeA()) / nxFadeW();
+                            vf = vf < 0.0f ? 0.0f : (vf > 1.0f ? 1.0f : vf);
+                            noteAlpha = (nvis == 2) ? vf : 1.0f - vf;
+                        }
                     }
                     /* Exceed2: nota/cabeça do hold pela skin (skinN / skinN_l1),
                      * centrada onde ficava a seta do ARROW54X + ajuste da skin */
@@ -4969,6 +5167,7 @@ void Gameplay_Render(void)
                 }
             }
         }
+        nxNoteSkinEnd(p);
         /* NX2 DrawPushArrow: depois das notas, antes da seta do long segurado */
         if (g_skinArrowP >= 0 && !isHalfDouble) nxPushArrowDraw(p, panelCount, isDoubleOrNightmare);
         /* Exceed 0x4053D5..0x405419: cabeça do hold segurado redesenhada no
@@ -5133,7 +5332,8 @@ void Gameplay_Render(void)
                 if (g_game.nxGameMode == 2 && !isDoubleOrNightmare && !isHalfDouble)
                     jX = (g_game.activePlayerMask & 0x1) ? 160.0f : -160.0f;
                 /* era: if (jNx) glTranslatef(0.0f, 20.0f + (g_misTrack == 0x13 ? -110.0f : 110.0f), 0.0f); */
-                glTranslatef(jX, jNx ? 20.0f + (g_misTrack == 0x13 ? -110.0f : 110.0f) : 0.0f, 0.0f);
+                /* playengine.cpp:3037: y = 20 + 110 * (180 ? -1 : 1) * (UPSIDEDOWN ? -1 : 1) */
+                glTranslatef(jX, jNx ? 20.0f + 110.0f * (g_misTrack == 0x13 ? -1.0f : 1.0f) * (g_game.cmdDrop ? -1.0f : 1.0f) : 0.0f, 0.0f);
                 bool rg = g_game.cmdGradeRev[p];   /* 0x806f856: sprite 5 - t (só visual) */
                 if (rg) jt = (JudgeType)(JT_MISS + JT_PERFECT - jt);
                 const char* jn = isDoubleOrNightmare ? k_jD[jt] : (p == 0 ? k_j1P[jt] : k_j2P[jt]);
@@ -5724,6 +5924,7 @@ void Gameplay_Render(void)
                 int col = pan % 5;
                 float t = (float)g_noteExplodeFrame[pe][pan];
                 if (t >= 24.0f) continue;
+                nxNoteSkinUse(pe, g_noteExplodeRow[pe][pan], pan);   /* NX2 m_StepAni.FadeSkin = Id_Bank / 4 (playengine.cpp:3222) */
                 float field;
                 if (isDoubleOrNightmare) field = (pan < 5) ? 65.0f + g_skinFieldX[0] : 312.0f + g_skinFieldX[1];
                 else                     field = (pe == 1 ? 348.0f : 28.0f) + g_skinFieldX[0];
@@ -5755,6 +5956,7 @@ void Gameplay_Render(void)
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             }
             #undef Y_UP
+            nxNoteSkinEnd(pe);
             nxFieldEnd();   /* este continue pulava o nxFieldEnd do fim do laço: a pilha de
                              * matrizes enchia a cada quadro e o combo do NX Mode perdia o deslocamento */
             continue;
@@ -5890,6 +6092,99 @@ void Gameplay_Render(void)
         Font_DrawStringCenteredScaled(ax, ay, "AUTOPLAY", 1.0f, 1.0f, 1.0f, 1.0f, 2.0f);
     }
 
+    /* F6: painel de estatísticas (nx2src playengine.cpp:3289..3334, CPlayEngine::JudgeStep, só GAME_DEV).
+     * Original: g_HAN.Printf(x, y, ...) com y para CIMA (S3D), x = 11 - a + 320*jogador, y = 19 + a + 16*12;
+     * duas passadas: a = 0 preto, a = 1 branco (1 px à esquerda e 1 acima).
+     * A linha é tratada como baseline (HIPÓTESE), então topo = 480 - y - 16 (Font_DrawString: y do topo, Y para baixo).
+     * Campos: m_Stat[3] = total; (b0 b1 b2) = bancos do .NX (g_nxBank*); itens = g_nxMis.
+     * m_ScoreJudge: playengine.cpp:3398..3412. */
+    if (g_showStats && !g_demoPlay && g_songLoaded) {
+        glPushAttrib(GL_CURRENT_BIT | GL_ENABLE_BIT);   /* NxFont_Draw troca cor e liga/desliga textura */
+        static const float k_w[5] = { 1.2f, 0.9f, 0.6f, -0.45f, -0.9f };          /* weight[eZoneMax] */
+        static const float k_gr[5] = { 1.00f, 0.95f, 0.90f, 0.85f, 0.75f };       /* GradeRateTable (sem o F) */
+        static const char  k_gc[6] = { 'S', 'A', 'B', 'C', 'D', 'F' };            /* GradeCharTable */
+        static const char* const k_jn[5] = { "PERFECT", "GREAT  ", "GOOD   ", "BAD    ", "MISS   " };
+        static const char* const k_cn[8] = { "Combo    ", "MissCombo", "Heart    ", "Bomb     ", "Potion   ", "Velocity ", "Item     ", "Hidden   " };
+        for (int sp = 0; sp < 2; sp++) {
+            if (!(g_game.activePlayerMask & (1 << sp))) continue;
+            const GameplayStats* gs = &g_game.stats;
+            const NxMisStats* nm = &g_nxMis[sp];
+            int tj[5] = { gs->perfectCount[sp], gs->greatCount[sp], gs->goodCount[sp], gs->badCount[sp], gs->missCount[sp] };
+            int totNote = g_nxBankTotal[sp][0] + g_nxBankTotal[sp][1] + g_nxBankTotal[sp][2];
+            int maxComboT = 0, maxMissT = 0;
+            for (int b = 0; b < 3; b++) {
+                if (g_nxBankMaxCombo[sp][b] > maxComboT) maxComboT = g_nxBankMaxCombo[sp][b];
+                if (g_nxBankMaxMissCombo[sp][b] > maxMissT) maxMissT = g_nxBankMaxMissCombo[sp][b];
+            }
+            /* m_ScoreJudge */
+            float sj = 1.0f;
+            if (totNote) {
+                sj = 0.0f;
+                for (int a = 0; a < 5; a++) sj += (float)tj[a] * k_w[a];
+                sj += (float)g_nxTotalLong[sp] * (-0.2f) + (float)maxComboT * 0.05f;
+                sj /= (float)totNote;
+            }
+            int grade;
+            for (grade = 0; grade < 5; ++grade)
+                if (sj >= k_gr[grade] && (grade || !tj[4])) break;
+            /* gauge: GetLifeGauge / m_iDispMax / m_iLimit (player.cpp:80, playengine.cpp:1220..1240) */
+            int lv = g_nxLevel[sp];
+            if (lv <= 0) lv = g_nxLevel[sp ^ 1];
+            if (lv < 0) lv = 0;
+            if (lv > 30) lv = 30;
+            int limit = 1000 + 3 * lv * lv, dispMax = 1000;
+            if (g_game.nxGameMode == 2) {
+                if (g_nx2WGLimit) limit = g_nx2WGLimit;
+                if (g_nx2WGDisp) dispMax = g_nx2WGDisp;
+                limit += g_nx2WGBonus; dispMax += g_nx2WGBonus;
+            }
+            for (int a = 0; a < 2; a++) {
+                float c = (float)a;
+                int x = 11 - a + 320 * sp;
+                float y = 19.0f + (float)a + 16 * 12;
+                char ln[160];
+                /* fonte do SETUP (NxFont_Draw, a mesma do Service Menu): (x, y) = canto de baixo à esquerda, Y para cima,
+                 * a mesma convenção do g_HAN.Printf. era: Font_DrawString(x, (int)(480.0f - (yy_) - 16.0f), ln, c, c, c, 1.0f) */
+                #define F6_LINE(yy_) do { glColor3f(c, c, c); NxFont_Draw((float)x, (yy_), ln); } while (0)
+                snprintf(ln, sizeof(ln), "Clear = %d %d %d %d", Nx2WG_ClearCond(sp, 0, 5 - grade), Nx2WG_ClearCond(sp, 1, 5 - grade),
+                         Nx2WG_ClearCond(sp, 2, 5 - grade), Nx2WG_ClearCond(sp, 3, 5 - grade));
+                F6_LINE(y + 16 * 5.0f);
+                snprintf(ln, sizeof(ln), "Score = %d(%d %d %d)", (int)gs->score[sp], g_nxBankScore[sp][0], g_nxBankScore[sp][1], g_nxBankScore[sp][2]);
+                F6_LINE(y + 16 * 3.5f);
+                snprintf(ln, sizeof(ln), "Gauge = %d/%d/%d", (int)gs->life[sp], dispMax, limit);
+                F6_LINE(y + 16 * 2.5f);
+                snprintf(ln, sizeof(ln), "Grade = %c(%f)", k_gc[grade], sj);
+                F6_LINE(y + 16 * 1.5f);
+                for (int b = 0; b < 5; ++b) {
+                    snprintf(ln, sizeof(ln), "%s = %d(%d %d %d)", k_jn[b], tj[b], g_nxBankJudge[sp][0][b], g_nxBankJudge[sp][1][b], g_nxBankJudge[sp][2][b]);
+                    F6_LINE(y - b * 16);
+                }
+                y -= 5.5f * 16;
+                for (int b = 0; b < 8; ++b) {
+                    if (b == 0)
+                        snprintf(ln, sizeof(ln), "%s = %d / %d (%d/%d %d/%d %d/%d)", k_cn[b], (int)gs->combo[sp], maxComboT,
+                                 g_nxBankCombo[sp][0], g_nxBankMaxCombo[sp][0], g_nxBankCombo[sp][1], g_nxBankMaxCombo[sp][1],
+                                 g_nxBankCombo[sp][2], g_nxBankMaxCombo[sp][2]);
+                    else if (b == 1)
+                        snprintf(ln, sizeof(ln), "%s = %d / %d (%d/%d %d/%d %d/%d)", k_cn[b], gs->missCombo[sp], maxMissT,
+                                 g_nxBankMissCombo[sp][0], g_nxBankMaxMissCombo[sp][0], g_nxBankMissCombo[sp][1], g_nxBankMaxMissCombo[sp][1],
+                                 g_nxBankMissCombo[sp][2], g_nxBankMaxMissCombo[sp][2]);
+                    else {
+                        /* Heart, Bomb (mine), Potion, Velocity, Item, Hidden: [0] atual, [1] total do chart */
+                        int cur[8] = { 0, 0, nm->heart, nm->mine, nm->potion, nm->velocity, nm->item, nm->hidden };
+                        int all[8] = { 0, 0, nm->allHeart, nm->allMine, nm->allPotion, nm->allVelocity, nm->allItem, nm->allHidden };
+                        snprintf(ln, sizeof(ln), "%s = %d / %d", k_cn[b], cur[b], all[b]);
+                    }
+                    F6_LINE(y - b * 16);
+                }
+                snprintf(ln, sizeof(ln), "%2.3f", g_scrollSpeedX[sp]);   /* m_HighSpeed */
+                F6_LINE(320.0f);
+                #undef F6_LINE
+            }
+        }
+        glPopAttrib();
+    }
+
     if (anyAutoPanel() && !g_demoPlay) {   /* era: sem o teste da demo; a lista "0 1 2 3 4" aparecia no DEMO PLAY */
         char buf[64] = {0}; int pos = 0;
         int apAn = isDoubleOrNightmare ? 10 : (isHalfDouble ? 6 : 5);
@@ -5966,6 +6261,14 @@ void Gameplay_Render(void)
                                dt2->u1 * tw, dt2->v1 * th, dt2->u2 * tw, dt2->v2 * th,
                                1.0f, 1.0f, 0.2f, 1.0f);
             }
+        }
+    }
+
+    /* Tela branca da mina e das setas de pista (+0x4ec, alfa n/50): na frente de todos os outros sprites (pedido do usuario) */
+    for (int p = 0; p < 2; p++) {
+        if (g_misWhite[p] > 0) {
+            Render_Rect(0.0f, 0.0f, 640.0f, 480.0f, 255, 255, 255, (uint8_t)(g_misWhite[p] * 255 / 50));
+            glColor4f(1, 1, 1, 1);
         }
     }
 }

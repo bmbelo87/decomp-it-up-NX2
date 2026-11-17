@@ -6,13 +6,15 @@
  * Tempos do SCRIPT/UI/WORLDGRADE.LUA: números a partir do quadro 90 (intervalo 3), nota em 270, som da nota em 275, fade em 550.
  * A condição de clear é a lista de até 4 expressões da missão: basta uma verdadeira (CalcExpr != 0).
  *
- * NÃO feito ainda: eventos de chefe (castelo), recompensa escondida e barricada (BOARD/BARI), e os contadores por banco
- * (Perfect1, Miss1...): sem banco no chart do port, valem como o total.
+ * Eventos (m_Event, Run): 0x01 chefe (cena "castle" do BGA do chefe, só na 1ª vez), 0x02 recompensa escondida (BOARD.DAT),
+ * 0x04 barricada (BOARD.DAT/BARI.DAT), nessa ordem e só com Mission Success (SetBossClearEvent/SetHiddenEvent/SetBariClearEvent).
+ * O painel está em nx2_board.c. Não feito: os contadores por banco (Perfect1, Miss1...) sem banco no chart do port valem o total.
  */
 #include "pumpy.h"
 #include "bga.h"
 #include "movie.h"
 #include "nx2_mission.h"
+#include "nx2_board.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -31,15 +33,24 @@ extern bool g_nx2WGLottery;
 static const int k_scoreY[7] = { 370, 315, 260, 205, 150, 95, 40 };   /* SCORE_Y_1 = 370, HEIGHT = 55 */
 
 enum { C_G = 0, C_R, C_Y };
-enum { SN_TICK, SN_ANNOUNCE, SN_RANK0, SN_RANKB0 = SN_RANK0 + 6, SN_COUNT = SN_RANKB0 + 6 };
+enum { SN_TICK, SN_ANNOUNCE, SN_RANK0, SN_RANKB0 = SN_RANK0 + 6, SN_BOSS0 = SN_RANKB0 + 6, SN_MHIDDEN = SN_BOSS0 + 8, SN_MBARI, SN_COUNT };
 static const char* const k_wav[SN_COUNT] = {
     "TICK.WAV", "RANK.WAV",
     "RANK_S.WAV", "RANK_A.WAV", "RANK_B.WAV", "RANK_C.WAV", "RANK_D.WAV", "RANK_F.WAV",
     "9-S.WAV", "9-A.WAV", "9-B.WAV", "9-C.WAV", "9-D.WAV", "9-F.WAV",
+    "BOSS_RO.WAV", "BOSS_SH_OFF.WAV", "BOSS_MI.WAV", "BOSS_BA.WAV", "BOSS_HA.WAV", "BOSS_MO.WAV", "BOSS_CR.WAV", "BOSS_SH_ON.WAV",
+    "M_HIDDEN.WAV", "M_BARI.WAV",   /* EFF_BOSS_* (SFX_DANCEGRADE.LUA), EFF_M_HIDDEN / EFF_M_BARI (SFX_GLOBAL.LUA) */
 };
 static int  s_snd[SN_COUNT];
 static bool s_sndInit;
 static void sfx(int k) { if (s_snd[k] >= 0) Audio_Play(s_snd[k], false); }
+/* ao sair do resultado: para os sons (aplauso/vaia RANK_x e 9-x tocam ate o fim) e devolve as vagas do pool (MAX_SOUNDS 64) */
+static void sndRelease(void)
+{
+    if (!s_sndInit) return;                                   /* s_snd[] zerado = id 0 valido: so libera o que foi carregado */
+    for (int k = 0; k < SN_COUNT; k++) { if (s_snd[k] >= 0) { Audio_Stop(s_snd[k]); Audio_Unload(s_snd[k]); } s_snd[k] = -1; }
+    s_sndInit = false;
+}
 
 static int   s_p, s_grade, s_cnt, s_cnt2, s_prevCnt;
 static bool  s_clear, s_end, s_init;
@@ -47,6 +58,105 @@ static int   s_font[3];
 static int   s_nd[14];
 static int   s_gaugeVal;
 static int   s_rewardMileage;
+
+/* ---------------------------------------------------------------------------
+ * Eventos do resultado (worldgrade.cpp: tableList, SetBossClearEvent, SetHiddenEvent, SetBariClearEvent)
+ * ------------------------------------------------------------------------- */
+static int   s_event;                      /* m_Event: 0x01 chefe, 0x02 escondida, 0x04 barricada */
+static bool  s_effFlg[3];
+static int   s_bossIdx = -1;               /* linha de k_boss */
+static int   s_bgaBoss = -1;
+static int   s_evKind = -1, s_evArg, s_evSong = -1;   /* pedido ao painel (único, como m_pBoard); aplicado depois de carregar os BGAs */
+static bool  s_evCont;
+
+static const struct { int track; const char* bga; int snd; } k_boss[8] = {
+    { 0xEF036, "NOR-BOSS",    SN_BOSS0 + 0 },   /* EFF_BOSS_RO */
+    { 0xEF085, "GH-BOSS-OFF", SN_BOSS0 + 1 },   /* EFF_BOSS_SH_OFF */
+    { 0xEF185, "FIR-BOSS",    SN_BOSS0 + 2 },   /* EFF_BOSS_MI */
+    { 0xEF235, "SKY-BOSS",    SN_BOSS0 + 3 },   /* EFF_BOSS_BA */
+    { 0xEF285, "DER-BOSS",    SN_BOSS0 + 4 },   /* EFF_BOSS_HA */
+    { 0xEF335, "MEC-BOSS",    SN_BOSS0 + 5 },   /* EFF_BOSS_MO */
+    { 0xEF385, "ICE-BOSS",    SN_BOSS0 + 6 },   /* EFF_BOSS_CR */
+    { 0xEF135, "GH-BOSS-ON",  SN_BOSS0 + 7 },   /* EFF_BOSS_SH_ON */
+};
+
+#define EM_N (0x01 | 0x80)   /* CUsbManager::eNormal.. | eReveal */
+#define EM_H (0x02 | 0x80)
+#define EM_C (0x04 | 0x80)
+#define EM_D (0x08 | 0x80)
+#define EM_M (0x10 | 0x80)
+#define WARP_Ba 0
+#define WARP_Ha 1
+#define WARP_Mi 3
+
+static int songIdxOf(int track)            /* GetSongRealIndex */
+{
+    for (int i = 0; i < SONG_TABLE_COUNT; i++) if ((int)g_songTable[i].id == track) return i;
+    return -1;
+}
+
+static void setBossClearEvent(Nx2Stat* ps, const NxMission* m)
+{
+    int t = 0;
+    sscanf(&m->step[2], "%3d", &t);
+    if (t >= 0 && t < NX2_MISSION_MAX && ps->bmWMClear[t]) return;      /* só na primeira vez */
+    sscanf(m->step, "%x", &t);
+    for (int i = 0; i < 8; i++)
+        if (t == k_boss[i].track) { s_event |= 0x01; s_bossIdx = i; break; }
+}
+
+static void setHiddenEvent(int p, Nx2Stat* ps, const NxMission* m)
+{
+    static const struct { int step, bmMode, songNo, rwCnt; } t[37] = {
+        { 0xEF017, EM_H, 0xE55, 1 }, { 0xEF020, EM_H, 0xEE24, 1 }, { 0xEF034, EM_H, 0xE70, 1 }, { 0xEF033, EM_H | EM_C, 0xE303, 2 },
+        { 0xEF036, EM_H | EM_M, 0xE826, 2 }, { 0xEF074, EM_H, 0xE60, 1 }, { 0xEF077, EM_D, 0xE52, 1 }, { 0xEF083, EM_D, 0xE60, 1 },
+        { 0xEF085, EM_C | EM_M, 0xEE15, 2 }, { 0xEF126, EM_M, 0xE70, 1 }, { 0xEF119, EM_C, 0xE60, 1 }, { 0xEF116, EM_C, 0xE52, 1 },
+        { 0xEF135, EM_H | EM_C | EM_M, 0xE76, 3 }, { 0xEF175, EM_H, 0xEE03, 1 }, { 0xEF183, EM_C, 0xED29, 1 },
+        { 0xEF185, EM_H | EM_C | EM_M, 0xE59, 3 }, { 0xEF223, EM_N, 0xEE13, 1 }, { 0xEF230, EM_C, 0xE70, 1 },
+        { 0xEF216, EM_C | EM_M, 0xEE03, 2 }, { 0xEF235, EM_H | EM_C | EM_D, 0xEE12, 3 }, { 0xEF282, EM_D, 0xEE03, 1 },
+        { 0xEF284, EM_H, 0xE52, 1 }, { 0xEF266, EM_H, 0xED29, 1 }, { 0xEF285, EM_H | EM_C | EM_D, 0xE54, 3 },
+        { 0xEF323, EM_M, 0xE55, 1 }, { 0xEF334, EM_C, 0xE55, 1 }, { 0xEF317, EM_C, 0xEE23, 1 },
+        { 0xEF335, EM_H | EM_C | EM_D, 0xED21, 3 }, { 0xEF381, EM_H, 0xEE13, 1 }, { 0xEF387, EM_M, 0xEE14, 1 },
+        { 0xEF385, EM_C | EM_D | EM_M, 0xEE13, 3 }, { 0xEF901, EM_M, 0xEE10, 1 }, { 0xEF189, EM_M, 0xED18, 1 },
+        { 0xEF341, EM_C, 0xEE28, 1 }, { 0xEF394, EM_M, 0xE53, 1 }, { 0xEF900, EM_M, 0xED29, 1 }, { 0xEF903, EM_M, 0xE52, 1 },
+    };
+    int track = 0;
+    sscanf(m->step, "%x", &track);
+    for (int a = 0; a < 37; a++) {
+        if (track != t[a].step) continue;
+        if (ps->bWMEventClear[43 + a]) return;                           /* REWARD_CLR_MISSION_BASE */
+        int si = songIdxOf(t[a].songNo);
+        if (si < 0 || si >= NX2_SONG_MAX) { Log_Print("NX2WGRADE: recompensa 0x%X: musica nao esta na tabela\n", t[a].songNo); return; }
+        ps->bmUnlock[si] |= (char)t[a].bmMode;
+        if (!g_nx2HasProfile[p]) ps->bmUnlock[si] |= 0x40;                /* eUnlock sem pendrive */
+        ps->bWMEventClear[43 + a] = true;
+        g_nx2Sess[p].curRW += t[a].rwCnt;                                 /* m_iCurRWClearCnt */
+        s_evKind = NXB_EVENT_HIDDEN; s_evArg = t[a].bmMode; s_evSong = (int)g_songTable[si].id; s_evCont = false;
+        s_event |= 0x02;
+        Log_Print("NX2WGRADE: recompensa da missao %s: musica 0x%X modos 0x%X (+%d RW)\n", m->step, t[a].songNo, t[a].bmMode, t[a].rwCnt);
+        break;
+    }
+}
+
+static void setBariClearEvent(int p, Nx2Stat* ps)
+{
+    if (!g_nx2HasProfile[p]) return;
+    const Nx2Stat* u = &g_nx2Prof[p];
+    int rate = (u->m_iWorldMaxCnt + g_nx2Sess[p].curWM) * 100 / 333;
+    int b = -1;
+    if (!ps->bWMBarricadeClear[NXB_BARI_GREEN] && ps->bmWMClear[33] && ps->bmWMClear[36]) b = NXB_BARI_GREEN;
+    else if (!ps->bWMBarricadeClear[NXB_BARI_LIGHTGREEN] && ps->bmWMClear[85] && rate >= 12) b = NXB_BARI_LIGHTGREEN;
+    else if (!ps->bWMBarricadeClear[NXB_BARI_PINK] && ps->bWMWarp[WARP_Mi] && ps->bWMWarp[WARP_Ba]) b = NXB_BARI_PINK;
+    else if (!ps->bWMBarricadeClear[NXB_BARI_RED] && ps->bmWMClear[185]) b = NXB_BARI_RED;
+    else if (!ps->bWMBarricadeClear[NXB_BARI_DARKYELLOW] && ps->bWMWarp[WARP_Ha] && rate >= 40) b = NXB_BARI_DARKYELLOW;
+    else if (!ps->bWMBarricadeClear[NXB_BARI_YELLOW] && ps->bmWMClear[285] && ps->bmWMClear[235]) b = NXB_BARI_YELLOW;
+    else if (!ps->bWMBarricadeClear[NXB_BARI_GREY] && ps->bmWMClear[335] && rate >= 60) b = NXB_BARI_GREY;
+    if (b < 0) return;
+    ps->bWMBarricadeClear[b] = true;
+    s_evKind = NXB_EVENT_BARI; s_evArg = b; s_evSong = -1; s_evCont = true;   /* único painel: sobrescreve o da música */
+    s_event |= 0x04;
+    Log_Print("NX2WGRADE: barricada %d aberta\n", b);
+}
 
 /* ---------------------------------------------------------------------------
  * CalcExpr (mission.cpp): infixa com pilhas; variáveis sem caixa, sufixo numérico = banco (3 = total)
@@ -233,6 +343,24 @@ static void scoreDraw2(int x, int y, int num, int w, int cnt, int color)
  * ------------------------------------------------------------------------- */
 static const NxMission* mission(void) { return Nx2World_CurMission(); }
 
+/* F6 (playengine.cpp:3307): CalcExpr(player, m_ClearCondition[idx]) em jogo.
+ * m_ClearCondition[0] = "1", as demais "0"; a missão passa até 4 e as vazias somem (playengine.cpp:935..1054),
+ * a mesma montagem de Nx2WG_Enter. rank = eGradeF - a (S = 5 .. F = 0). */
+int Nx2WG_ClearCond(int player, int idx, int rank)
+{
+    char cc[4][NXM_CONDITION_MAX];
+    snprintf(cc[0], sizeof(cc[0]), "1");
+    for (int b = 1; b < 4; b++) snprintf(cc[b], sizeof(cc[0]), "0");
+    const NxMission* m = mission();
+    if (m) {
+        int j = 0;
+        for (int a = 0; a < 4; a++)
+            if (m->conditions[a].condition[0] && j < 4) snprintf(cc[j++], sizeof(cc[0]), "%s", m->conditions[a].condition);
+    }
+    if (idx < 0 || idx > 3) return 0;
+    return calcExpr(player, rank, cc[idx]);
+}
+
 void Nx2WG_Enter(int player, int grade)
 {
     s_p = player;
@@ -241,6 +369,8 @@ void Nx2WG_Enter(int player, int grade)
     s_end = false;
     s_init = false;
     s_rewardMileage = 0;
+    s_event = 0; s_bossIdx = -1; s_bgaBoss = -1; s_evKind = -1; s_evSong = -1;
+    s_effFlg[0] = s_effFlg[1] = s_effFlg[2] = false;
     const NxMission* m = mission();
     int rank = 5 - s_grade;
 
@@ -261,8 +391,11 @@ void Nx2WG_Enter(int player, int grade)
         bool chk = calcExpr(player, rank, cc[a]) != 0;
         Log_Print("NX2WGRADE: condicao %d \"%s\" -> %d\n", a, cc[a], chk ? 1 : 0);
         if (chk) {
+            if (m) { setBossClearEvent(ps, m); setHiddenEvent(player, ps, m); setBariClearEvent(player, ps); }   /* worldgrade.cpp:222 */
             s_clear = true;
-            if (m && tracknum >= 0 && tracknum < NX2_MISSION_MAX) ps->bmWMClear[tracknum] |= (char)m->conditions[a].direction;
+            /* piu 0x80b05d6..0x80b05e6: bmWMClear |= direction | (1 << (a + 4)); o nx2src (protótipo) só faz |= direction */
+            if (m && tracknum >= 0 && tracknum < NX2_MISSION_MAX) ps->bmWMClear[tracknum] |= (char)(m->conditions[a].direction | (1 << (a + 4)));
+            /* if (m && tracknum >= 0 && tracknum < NX2_MISSION_MAX) ps->bmWMClear[tracknum] |= (char)m->conditions[a].direction; */
         }
     }
     if (s_clear) g_nx2Sess[player].curWM++;                /* m_iCurWMClearCnt */
@@ -308,10 +441,27 @@ static void lazyInit(void)
     snprintf(path, sizeof(path), "%s/BGA/WMAXGRADE.MOV", g_game.currentDirectory);
     Movie_Open(path, true);
     if (!s_sndInit) {
-        for (int k = 0; k < SN_COUNT; k++) s_snd[k] = Audio_LoadWaveFile(k_wav[k]);
+        for (int k = 0; k < SN_COUNT; k++) {
+            /* so o som do chefe desta missao (os 8 BOSS_*.WAV juntos esgotavam o pool de 64) */
+            if (k >= SN_BOSS0 && k < SN_BOSS0 + 8 && k != SN_BOSS0 + s_bossIdx) { s_snd[k] = -1; continue; }
+            s_snd[k] = Audio_LoadWaveFile(k_wav[k]);
+        }
         s_sndInit = true;
     }
     BGA_SceneReset(0, "grade_in");
+    if (s_event) {                                            /* BOARD.DAT, BARI.DAT e o BGA do chefe (g_BGA[1..3]) */
+        int bBoard = -1, bBari = -1;
+        if (Resource_LoadBGAByName("BOARD")) bBoard = g_game.bgaPicCount - 1;
+        if (Resource_LoadBGAByName("BARI")) bBari = g_game.bgaPicCount - 1;
+        if (s_bossIdx >= 0 && Resource_LoadBGAByName(k_boss[s_bossIdx].bga)) s_bgaBoss = g_game.bgaPicCount - 1;
+        Log_Print("NX2WGRADE: eventos 0x%X, BGAs board=%d bari=%d chefe=%d\n", s_event, bBoard, bBari, s_bgaBoss);
+        if (bBoard < 0) s_event &= ~0x06;
+        if (s_bgaBoss < 0) s_event &= ~0x01;
+        if (bBoard >= 0 && s_evKind >= 0) {
+            NxBoard_Create(bBoard, bBari);
+            NxBoard_Initialize(s_evKind, s_evArg, s_evSong >= 0 ? NxBoard_LoadCover(s_evSong) : -1, s_evCont);
+        }
+    }
     static const char* const k_rk[6] = { "rank_S", "rank_A", "rank_B", "rank_C", "rank_D", "rank_F" };
     for (int i = 0; i < 6; i++) BGA_SceneReset(0, k_rk[i]);
     BGA_SceneReset(0, "misson_success");
@@ -322,7 +472,7 @@ static void lazyInit(void)
 bool Nx2WG_Update(float dt)
 {
     if (Movie_IsOpen()) Movie_Update(dt);
-    if (!s_end && s_cnt >= WG_FADE_START) { s_end = true; s_cnt2 = 0; }
+    if (!s_end && s_cnt >= WG_FADE_START && !s_event) { s_end = true; s_cnt2 = 0; }   /* && !m_Event */
     if (s_cnt >= WG_SCORE_START && (s_cnt - s_prevCnt) > 4 &&
         s_cnt <= WG_SCORE_START + WG_SCORE_INTERVAL * 13 + 10 * s_nd[13]) { s_prevCnt = s_cnt; sfx(SN_TICK); }
     if (s_cnt == WG_GRADE_SOUND) sfx(SN_ANNOUNCE);
@@ -343,6 +493,20 @@ void Nx2WG_Render(void)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4f(1.f, 1.f, 1.f, 1.f);
     BGA_ScenePlay(0, "grade_in", true);
+    if (BGA_SceneDone(0, "grade_in")) {                       /* Run: chefe -> recompensa escondida -> barricada */
+        if (s_event & 0x01) {
+            BGA_ScenePlay(s_bgaBoss, "castle", true);
+            if (!s_effFlg[0]) { sfx(k_boss[s_bossIdx].snd); s_effFlg[0] = true; }
+            if (BGA_SceneDone(s_bgaBoss, "castle")) s_event &= ~0x01;
+        } else if (s_event & 0x02) {
+            if (!s_effFlg[1]) { sfx(SN_MHIDDEN); s_effFlg[1] = true; }
+            if (NxBoard_IsActive()) NxBoard_EventProc(); else s_event &= ~0x02;
+        } else if (s_event & 0x04) {
+            if (!s_effFlg[1]) { sfx(SN_MBARI); s_effFlg[1] = true; }
+            if (NxBoard_IsActive()) NxBoard_EventProc(); else s_event &= ~0x04;
+        }
+        glColor4f(1.f, 1.f, 1.f, 1.f);
+    }
     const GameplayStats* s = &g_game.stats;
     int p = s_p;
     if (s_cnt < WG_FADE_START) {
@@ -385,9 +549,14 @@ void Nx2WG_Render(void)
 /* g_StateManager.m_bCleared / Next(!m_bClear): sem vidas, o crédito acaba (salvar e GameOver); com vidas volta ao mapa */
 GameState Nx2WG_Next(void)
 {
+    sndRelease();                                             /* o aplauso/vaia nao pode seguir para o proximo estado */
     if (!s_clear) {
         g_game.stats.score[s_p] = 0;                          /* worldgrade.cpp: falhou, o score zera */
     }
+    Log_Print("NX2WGRADE: fim da missão, vidas restantes %d, %s -> %s\n", Nx2World_LivesLeft(), s_clear ? "clear" : "falhou",
+              Nx2World_LivesLeft() <= 0 ? "USBOUT (fim do crédito)" : "SELECT (mapa, sem NST)");
     if (Nx2World_LivesLeft() <= 0) return STATE_NX_USBOUT;
-    return s_clear ? STATE_STAGE_TRANSITION : STATE_SELECT;
+    /* era: return s_clear ? STATE_STAGE_TRANSITION : STATE_SELECT;
+     * WorldMax não exibe os vídeos de NEXT STAGE (NST<n>): sai do Grade/Reward e volta direto para o mapa (SELECT), com sucesso ou falha */
+    return STATE_SELECT;
 }

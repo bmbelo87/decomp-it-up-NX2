@@ -410,6 +410,22 @@ bool Audio_IsPlaying(int id) {
     return g_channels[id].playing;
 }
 
+/* libera a vaga do pool (MAX_SOUNDS = 64; Audio_LoadWAV nunca liberava): para o som e solta o PCM */
+void Audio_Unload(int id) {
+    if (id < 0 || id >= MAX_SOUNDS || !g_channels[id].inUse) return;
+    if (g_dev) SDL_LockAudioDevice(g_dev);
+    g_channels[id].playing = false;
+    g_channels[id].inUse = false;
+    int16_t* pcm = g_channels[id].pcm;
+    g_channels[id].pcm = NULL;
+    g_channels[id].frames = 0;
+    g_channels[id].pos = 0;
+    if (g_dev) SDL_UnlockAudioDevice(g_dev);
+    free(pcm);
+    memset(&g_game.sounds[id], 0, sizeof(g_game.sounds[id]));
+    if (g_game.soundCount > 0) g_game.soundCount--;
+}
+
 void Audio_StopAll(void) {
     for (int i = 0; i < MAX_SOUNDS; i++) Audio_Stop(i);
 }

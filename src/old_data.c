@@ -5,10 +5,10 @@
  * Com a opção ligada, o que falta é lido da instalação de uma versão anterior.
  *
  * Onde procurar (pedido do usuário): duas pastas acima da pasta do jogo.
- *   <raiz>/18_nx/game        <- pasta do jogo (g_game.currentDirectory)
+ *   <raiz>/20_nx2/game       <- pasta do jogo (g_game.currentDirectory)
  *   <raiz>/17_zero/game      <- versões anteriores: pastas "NN_nome" com NN menor
  *   <raiz>/16_exc2/game         que o da versão atual, da mais próxima para a mais antiga
- * O número da versão atual vem do nome da pasta-mãe ("18_nx" -> 18). Vale a primeira
+ * O número da versão atual vem do nome da pasta-mãe ("20_nx2" -> 20). Vale a primeira
  * versão que tiver o arquivo.
  *
  * Nomes procurados em cada versão (confirmados nas instalações do Zero e do Exceed 2):
@@ -52,7 +52,7 @@ static bool dirExists(const char* path)
 #endif
 }
 
-/* "18_nx" -> 18; -1 se o nome não começa com dígitos seguidos de '_' */
+/* "20_nx2" -> 20; -1 se o nome não começa com dígitos seguidos de '_' */
 static int versionNum(const char* name)
 {
     int n = 0, i = 0;

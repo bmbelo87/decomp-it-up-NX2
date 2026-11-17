@@ -495,6 +495,8 @@ static void setEnabledConnection(void)
         sscanf(&m->step[2], "%3d", &trackNum);
         if (trackNum < 0 || trackNum >= NX2_MISSION_MAX) continue;
         int bm = ps()->bmWMClear[trackNum] | pms()->bmWMClear[trackNum];
+        /* piu 0x8084d5e: cleared = bmWMClear[trackNum] != 0, fora do teste dos caminhos (o protótipo só marca dentro do if) */
+        m->cleared = (ps()->bmWMClear[trackNum] | pms()->bmWMClear[trackNum]) ? true : false;
         for (int a = 0; a < 4; a++) {
             if ((bm & pathtbl[a].bit) || (ps()->iWMChallenge[trackNum] >= m->challenge[pathtbl[a].out])) {
                 m->cleared = (ps()->bmWMClear[trackNum] | pms()->bmWMClear[trackNum]) ? true : false;
@@ -755,6 +757,178 @@ static bool padHit(int p, PadButton b)
     return (c == '1' && b == PAD_DL) || (c == '7' && b == PAD_UL) || (c == '9' && b == PAD_UR) || (c == '3' && b == PAD_DR) || (c == '5' && b == PAD_C);
 }
 
+/* fim do crédito a partir da própria seleção: pára a música do mapa e fecha o filme antes do USBOUT (que limpa as BGAs e, sem
+ * perfil, segue direto ao GAMEOVER: nx2_usbout.c begin/nextAfter, nxGameMode != 0) */
+static void endCreditFromMap(void)
+{
+    stopBgm();
+    BGM_Stop();
+    Movie_Close();
+    Game_ChangeState(STATE_NX_USBOUT);
+}
+
+/* CSelectWorld::ValidateMission (select_mission.cpp:1162): se a vida que resta não paga a missão do cursor, volta para a anterior;
+ * se também não paga (ou é evento/warp/EF999), anda pelas conexões habilitadas até achar uma que pague. O original é um while(1)
+ * sem saída quando nenhuma paga (vida 0); aqui é limitado e devolve false (nenhuma missão possível = fim do crédito). */
+static bool missionPlayable(const NxMission* m)
+{
+    return s_worldLife - m->life >= 0 && !isType(m, T_EVENT) && !isType(m, T_WARP) && !streq(m->step, "EF999");
+}
+
+static bool validateMission(void)
+{
+    s_curM->state = NXM_NONE;
+    if (s_worldLife - s_curM->life >= 0) return true;
+    Log_Print("NX2WORLD: ValidateMission: '%s' custa %d e restam %d vidas\n", s_curM->step, s_curM->life, s_worldLife);
+    s_curM = s_prevM;
+    if (missionPlayable(s_curM)) return true;
+    for (int guard = 0; guard < 4096; guard++) {
+        s_prevM = s_curM;
+        for (int i = 0; i < 4; i++) {
+            if (s_prevM->next[i] && s_prevM->conn[i].enabled && !checkBarricade(s_prevM->conn[i].lock)) {
+                s_curM = s_prevM->next[i];
+                if (missionPlayable(s_curM)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* ---------------------------------------------------------------------------
+ * Warp (select_mission.cpp: pointList, UpdateWarpConn, SetEnabledWarpConn, ProcessInputInWarpMap, ProcessWarpMap)
+ * Ativar o portal NÃO gasta vida: a vida só é descontada ao iniciar missão (select_mission.cpp:634); no warp o CENTER só testa
+ * worldLife - life >= 0 (select_mission.cpp:815).
+ * ------------------------------------------------------------------------- */
+enum { EV_NONE = 0, EV_WARP, EV_WARP_MAP };
+enum { CN_LU = 0, CN_LL, CN_RU, CN_RL };
+#define WARP_POINTS 7
+#define WARP_CUR_POSY 480    /* m_iCurPosY: o original só usa WARP_MAP_N (480) */
+typedef struct { int no, id, posX, posY, connID[4]; bool on, connected[4]; const char* scene; } WarpPoint;
+static WarpPoint s_warpPt[WARP_POINTS];
+static const WarpPoint k_warpPt[WARP_POINTS] = {
+    { 0, 353, 171, 626, { -1,  1, -1,  2 }, false, { false, false, false, false }, "warp-icon3" },   /* Barharn */
+    { 1, 382, 126, 735, { -1, -1,  0,  3 }, false, { false, false, false, false }, "warp-icon2" },   /* Harena */
+    { 2,   9, 316, 725, {  0,  3,  6,  4 }, false, { false, false, false, false }, "warp-icon1" },   /* Rootinia */
+    { 3, 124, 249, 823, {  1, -1,  2, -1 }, false, { false, false, false, false }, "warp-icon6" },   /* Mirtain */
+    { 4,  82, 387, 844, {  2, -1,  5, -1 }, false, { false, false, false, false }, "warp-icon5" },   /* Shantomia */
+    { 5, 483, 477, 750, {  6,  4, -1, -1 }, false, { false, false, false, false }, "warp-icon7" },   /* Morigin */
+    { 6, 261, 454, 600, { -1,  2, -1,  5 }, false, { false, false, false, false }, "warp-icon4" },   /* Cryomiston */
+};
+static int s_ev = EV_NONE;
+static WarpPoint* s_curWarp;
+
+/* SetEnabledWarpConn: restaura os portais já ativados do perfil (bits 0..3 = conexões, 0x10 = ativo) */
+static void setEnabledWarpConn(void)
+{
+    static const int cn[4] = { CN_LU, CN_LL, CN_RU, CN_RL };
+    for (int i = 0; i < WARP_POINTS; i++)
+        for (int b = 0; b < 4; b++)
+            if (ps()->bWMWarp[i] & (1 << b)) { s_warpPt[i].connected[cn[b]] = true; s_warpPt[i].on = true; }
+}
+
+static void warpInit(void)
+{
+    memcpy(s_warpPt, k_warpPt, sizeof(s_warpPt));
+    s_curWarp = NULL;
+    s_ev = EV_NONE;
+    setEnabledWarpConn();
+}
+
+/* UpdateWarpConn: ativa o portal 'cur' e liga com os vizinhos que já estão ativos (0x10) */
+static void updateWarpConn(WarpPoint* cur)
+{
+    static const int dic[4] = { 0x01, 0x02, 0x04, 0x08 };
+    /* (origem, retorno) por direção, como nas quatro cópias do original: LU<->RL, LL<->RU, RU<->LL, RL<->LU */
+    static const int back[4] = { CN_RL, CN_RU, CN_LL, CN_LU };
+    int i = (int)(cur - s_warpPt);
+    ps()->bWMWarp[i] |= 0x10;
+    s_warpPt[i].on = true;
+    for (int d = 0; d < 4; d++) {
+        if (s_warpPt[i].connID[d] == -1) continue;
+        int next = s_warpPt[s_warpPt[i].connID[d]].no;
+        if (ps()->bWMWarp[next] & 0x10) {
+            ps()->bWMWarp[i] |= dic[d];
+            ps()->bWMWarp[next] |= dic[back[d]];
+            s_warpPt[i].connected[d] = true;
+            s_warpPt[next].connected[back[d]] = true;
+        }
+    }
+}
+
+/* ProcessInputInWarpMap */
+static void processInputInWarpMap(int p)
+{
+    s_dbgFrame++;
+    static const struct { int btn, dir; } mv[4] = { { PAD_DL, CN_LL }, { PAD_UL, CN_LU }, { PAD_DR, CN_RL }, { PAD_UR, CN_RU } };
+    for (int i = 0; i < 4; i++) {
+        if (!padHit(p, (PadButton)mv[i].btn)) continue;
+        if (s_curWarp->connected[mv[i].dir]) { s_curWarp = &s_warpPt[s_curWarp->connID[mv[i].dir]]; snd(WS_MOVE, false); }
+        else snd(WS_NOMOVE, false);
+    }
+    if (padHit(p, PAD_C)) {
+        short id[3] = { 0, 0, (short)s_curWarp->id };
+        NxMission* m = NxMission_CurById(id);
+        setStartMission(m);   /* CWorldMap::SetStartMission: pula o cursor e o mapa para a missão do portal escolhido */
+        s_ev = EV_NONE;
+        Log_Print("NX2WORLD: warp -> missão %d (%s)\n", id[2], m ? m->land : "?");
+    }
+}
+
+/* DrawWarpLine: linha (SPR da camada 63 da WORLD_IN) de 'org' até 'dest' */
+static void drawWarpLine(const WarpPoint* o, const WarpPoint* d)
+{
+    float x = (float)(d->posX - o->posX), y = (float)(d->posY - o->posY);
+    float len = sqrtf(x * x + y * y);
+    if (len <= 0.f || !s_line.isSPR || s_line.sprTileCount <= 0) return;
+    float rot = acosf(x / len) / (3.14159f / 180.0f);
+    if (y > 0) rot = 360.f - rot;
+    SPRTileDef* t = &g_game.sprTiles[s_line.sprTileStart];
+    if (t->texId < 0) return;
+    int tw = Texture_GetWidth(t->texId); if (tw <= 0) tw = 256;
+    int th = Texture_GetHeight(t->texId); if (th <= 0) th = 256;
+    glPushMatrix();
+    glTranslatef((float)o->posX, 480.f - (float)o->posY + (float)WARP_CUR_POSY, 0.f);
+    glRotatef(rot, 0, 0, 1);
+    glTranslatef(0.f, 2.5f, 0.f);
+    quadUp(t->texId, (float)t->srcX, -(float)(t->srcY + t->srcH), len - (float)t->srcX, (float)t->srcH,
+           t->u1 * tw, t->v1 * th, t->u2 * tw, t->v2 * th, 1.f);
+    glPopMatrix();
+}
+
+/* ProcessWarpMap */
+static void drawWarpMap(void)
+{
+    sceneAt(B_UI, 0, (float)WARP_CUR_POSY, "map-space h");
+    sceneAt(B_UI, 0, (float)(WARP_CUR_POSY - 480), s_switch ? "map-ghost h" : "map-normal h");
+    BGA_ScenePlay(B_W, "time", true);
+    BGA_ScenePlay(B_W, "counter start", true);
+    drawTime(s_time);
+    for (int i = 0; i < WARP_POINTS; i++)               /* DrawWarpMapLine: cada linha uma vez (id maior -> menor) */
+        for (int j = 0; j < 4; j++)
+            if (s_warpPt[i].connID[j] != -1 && s_warpPt[i].connected[j]) {
+                const WarpPoint* c = &s_warpPt[s_warpPt[i].connID[j]];
+                if (s_warpPt[i].id > c->id) drawWarpLine(&s_warpPt[i], c);
+            }
+    for (int i = 0; i < WARP_POINTS; i++)               /* DrawWarpMapPoint */
+        if (s_warpPt[i].on) sceneAt(B_ICON, (float)s_warpPt[i].posX, (float)(WARP_CUR_POSY - s_warpPt[i].posY), s_warpPt[i].scene);
+    if (s_curWarp) sceneAt(B_UI, (float)s_curWarp->posX, (float)(WARP_CUR_POSY - s_curWarp->posY), "selet point");
+}
+
+/* EventRun: E_WARP (flash de entrada) e E_WARP_MAP */
+static void warpEventRun(void)
+{
+    if (s_ev == EV_WARP) {
+        sceneAt(B_EVENTEFF, 320, -160, "ef-warp start");
+        if (BGA_SceneDone(B_EVENTEFF, "ef-warp start")) {
+            sceneAt(B_EVENTEFF, 320, -160, "ef--warp end");
+            if (BGA_SceneDone(B_EVENTEFF, "ef--warp end")) {
+                BGA_SceneReset(B_EVENTEFF, "ef--warp end");
+                s_ev = EV_WARP_MAP;
+            }
+        }
+    } else if (s_ev == EV_WARP_MAP) drawWarpMap();
+}
+
 static void processInputInMap(int p)
 {
     s_dbgFrame++;
@@ -774,8 +948,22 @@ static void processInputInMap(int p)
             else {
                 s_curM->state = NXM_SELECTED;
                 snd(WS_CENTER, false);
-                /* warp, switch (EF999) e caixa de missão (evento): fase 2b */
-                if (isType(s_curM, T_WARP) || streq(s_curM->step, "EF999") || isType(s_curM, T_EVENT)) {
+                WarpPoint* wp = NULL;
+                if (isType(s_curM, T_WARP))
+                    for (int i = 0; i < WARP_POINTS; i++) if (s_warpPt[i].id == s_curM->id[2]) { wp = &s_warpPt[i]; break; }
+                if (wp) {
+                    /* select_mission.cpp:825..843: o portal não gasta vida; ativa, liga os vizinhos ativos e abre o mapa de portais */
+                    s_selected = false;
+                    s_ev = EV_WARP;
+                    BGA_SceneReset(B_EVENTEFF, "ef-warp start");
+                    s_curWarp = wp;
+                    s_curM->state = NXM_NONE;
+                    updateWarpConn(wp);
+                    snd(WS_WARP, false);
+                    Log_Print("NX2WORLD: warp %d ativado (bWMWarp=%02x)\n", wp->id, (unsigned char)ps()->bWMWarp[wp->no]);
+                }
+                /* switch (EF999), caixa de missão (evento) e warp fora da tabela: fase 2b */
+                else if (isType(s_curM, T_WARP) || streq(s_curM->step, "EF999") || isType(s_curM, T_EVENT)) {
                     s_selected = false;
                     s_curM->state = NXM_READY;
                     Log_Print("NX2WORLD: missão '%s' (%s) é warp/switch/evento: ainda não portado\n", s_curM->step, s_curM->type);
@@ -1090,6 +1278,8 @@ static void briefingLaunch(void)
                 int idx = f ? (int)(f - k_skinTbl) : 0;
                 if (idx >= (int)strlen(k_skinTbl) - 1) idx = rand() % ((int)strlen(k_skinTbl) - 1);
                 if (g_nxMods.skin < 0) g_nxMods.skin = idx;
+                /* playengine.cpp:975..978: m_CurrentSkin[skinidx++] = i (slots 1 e 2 = skin por nota, Id_Bank / 4) */
+                if (g_nxMods.nSkins < 3) g_nxMods.skins[g_nxMods.nSkins++] = idx;
                 c++;
             }
             continue;
@@ -1108,6 +1298,7 @@ static void briefingLaunch(void)
         if (ch == 'p') { appear = true; continue; }
         if (ch == 'z') { snake = true; continue; }
         if (ch == 'h') { hard = true; continue; }
+        if (ch == 'b') { g_nxMods.multiBank = 1; continue; }   /* GAMEMODE_MULTIBANK (CmdParamTable[13]); era ignorado */
         const char* f = strchr(k_cmdParam, ch);
         if (f && *f && (f - k_cmdParam) < 13) g_nxMods.flags |= k_flag[f - k_cmdParam];
     }
@@ -1147,6 +1338,8 @@ static void briefingLaunch(void)
     for (int p = 0; p < 2; p++) {                    /* extras do NX2 que o Select_StartMission não conhece */
         g_game.cmdSink[p] = sink; g_game.cmdRise[p] = rise; g_game.cmdAppear[p] = appear; g_game.cmdSnake[p] = snake; g_game.cmdHard[p] = hard;
     }
+    /* '!' = GAMEMODE_UPSIDEDOWN 0x4000 (CmdTable[12], playengine.cpp:589): Drop, global aos dois jogadores; era ignorado (só a Select ligava) */
+    g_game.cmdDrop = (g_nxMods.flags & 0x4000) != 0;
 }
 
 static void briefingUpdate(float dt)
@@ -1310,6 +1503,7 @@ void Nx2World_Enter(void)
     }
     setMissionInfoWnd(s_curM);
     setEnabledConnection();
+    warpInit();
     BGA_SetLayerSrc(B_W, 53, &s_miniSpr[s_switch ? 1 : 0]);
     playBgmFor(s_curM->land);
     Log_Print("NX2WORLD: Begin, missão '%s' (%s, %s), vidas %d, lista %d\n", s_curM->step, s_curM->land, s_curM->name, s_worldLife, NxMission_CurCount());
@@ -1319,6 +1513,13 @@ void Nx2World_Update(float dt)
 {
     if (!s_ok) return;
     if (s_phase >= 3) { briefingUpdate(dt); return; }
+    /* sem vida nenhuma ao chegar na seleção (todas consumidas): não há mais música; vai ao salvamento do perfil / Game Over
+     * (o USBOUT sem perfil segue para o GAMEOVER). Rede de segurança: Nx2WG_Next e o stage break já decidem isso. */
+    if (s_worldLife <= 0 && s_phase <= 1) {
+        Log_Print("NX2WORLD: seleção aberta com 0 vidas: fim do crédito\n");
+        endCreditFromMap();
+        return;
+    }
     if (s_phase == 0) {
         if (BGA_SceneDone(B_W, "main start")) { s_phase = 1; }
         return;
@@ -1331,11 +1532,20 @@ void Nx2World_Update(float dt)
             setMissionInfoWnd(s_curM);
             /* RANDOM (bomba E_BOMB): fase 2b */
         }
-        processInputInMap(s_player);
+        if (s_ev == EV_NONE) processInputInMap(s_player);
+        else if (s_ev == EV_WARP_MAP) processInputInWarpMap(s_player);
         moveMapByPoint();
-        s_timeAcc += dt;
+        if (s_ev == EV_NONE || s_ev == EV_WARP_MAP) s_timeAcc += dt;   /* m_iTimeCnt só conta sem evento ou no mapa de portais */
         if (s_time <= 0) {
-            /* ValidateMission: se não há vida para a missão atual, volta para a anterior (fase 2b); aqui só fecha */
+            s_ev = EV_NONE;
+            /* era: "ValidateMission: se não há vida para a missão atual, volta para a anterior (fase 2b); aqui só fecha" - o tempo
+             * esgotado lançava a missão do cursor mesmo sem vida (o custo era zerado pelo clamp em 0), por isso dava para jogar
+             * missão sem vida. select_mission.cpp:549..552: ValidateMission() antes de lançar. */
+            if (!validateMission()) {
+                Log_Print("NX2WORLD: tempo esgotado sem vida para nenhuma missão (vidas %d): fim do crédito\n", s_worldLife);
+                endCreditFromMap();
+                return;
+            }
             if (g_nx2HasProfile[s_player]) {
                 strncpy(ps()->szLand, s_curM->land, sizeof(ps()->szLand) - 1);
                 strncpy(ps()->szMission, s_curM->name, sizeof(ps()->szMission) - 1);
@@ -1361,6 +1571,7 @@ void Nx2World_Update(float dt)
         if (tn >= 0 && tn < NX2_MISSION_MAX) { ps()->iWMChallenge[tn]++; if (ps()->iWMChallenge[tn] < 0) ps()->iWMChallenge[tn]--; }
         Log_Print("NX2WORLD: W_BRIEFING %x %s %s | %s | %s | %s | %s\n", track, s_curM->stepLV, cmd,
                   s_curM->conditions[0].condition, s_curM->conditions[1].condition, s_curM->conditions[2].condition, s_curM->conditions[3].condition);
+        Log_Print("NX2WORLD: vidas %d - custo %d ('%s')\n", s_worldLife, s_curM->life, s_curM->step);
         s_worldLife -= s_curM->life; if (s_worldLife < 0) s_worldLife = 0;
         if (g_nx2HasProfile[s_player]) ps()->iWMPosition = (int32_t)track;
         s_curM->state = NXM_NONE;
@@ -1392,6 +1603,7 @@ void Nx2World_Render(void)
         for (int i = 0; i < s_descLines; i++) wlineDraw(&s_descLine[i], 46, 358 + 14 * i);
         BGA_ScenePlay(B_W, "counter start", true);
         drawMiniMapPoint(s_posX + 320, s_posY + 160);
+        warpEventRun();
     } else {
         BGA_ScenePlay(B_W, "main end", true);
         BGA_ScenePlay(B_W, "icon end", true);

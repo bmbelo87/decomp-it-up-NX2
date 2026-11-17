@@ -60,7 +60,12 @@ typedef struct {
 typedef struct {
     StepHalf half1;
     StepHalf half2;
-    uint8_t  idBank;   /* .NX: Id_Bank das notas da linha (banco de julgamento = & 3, skin = >> 2). As linhas do .NX nao misturam bancos (conferido nos EF*.NX) */
+    uint8_t  idBank;   /* .NX: Id_Bank da 1a nota da linha (banco de julgamento = & 3, skin = >> 2). ATENCAO: ha linhas com bancos/skins
+                        * misturados (EF032/NM.NX: 325 linhas; 45 arquivos EE e EF) - o comentario antigo ("nao misturam") estava errado */
+    uint8_t  noteVis[10];    /* .NX de missao: (Attr & 0x30) >> 4 so quando parcial: 1 = bDrawEnd (Appear), 2 = bDrawBegin (Vanish); 0 = sem restricao
+                              * (nx2src playengine.cpp:2725..2781: fade[(Attr & VisibilityMask) / bDrawEnd], enum {Hidden, Appear, Disappear, Visible}) */
+    uint8_t  noteBank[10];   /* .NX: Id_Bank de CADA coluna (mesma ordem das colunas do arquivo; so notas, Attr & 7 >= 3).
+                              * nx2src playengine.cpp:2756: skin da nota = Id_Bank / nJudgeBank (4) -> m_Skin[0..2] */
 } StepRow;
 
 typedef struct {
@@ -106,6 +111,7 @@ typedef struct {
     struct {
         int branchCount;
         uint32_t rowStart;     // linha inicial da página no chart tocável
+        uint32_t prevStart;    // .NX (isNX10): linha inicial da seção ANTERIOR; um G/W pisado em [prevStart, rowStart) escolhe o ramo desta página (JudgeSpecial: block + 1)
         uint32_t rowCount;
         StepRow* branchRows[STEP_MAX_BLOCK_X];
         int32_t cond[10][20];  // 10 pares [mín,máx] por ramo (bloco+16)

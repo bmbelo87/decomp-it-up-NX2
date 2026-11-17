@@ -287,7 +287,7 @@ def main():
     ap = argparse.ArgumentParser(description="Import Old Data: cria as prévias que faltam em BGA/PREVIEW.")
     ap.add_argument("--game", default=os.path.join(HERE, "..", "..", "game"), help="pasta do jogo (NX)")
     ap.add_argument("--exe", help="executável do jogo para capturar os fundos .DAT "
-                                  "(padrão: build/Debug/Pumpy.exe do projeto, senão NXTESTE.EXE da pasta do jogo)")
+                                  "(padrão: build/Debug/Pumpy.exe do projeto, senão NX2TESTE.EXE da pasta do jogo)")
     ap.add_argument("--ids", help="só estes ids (hex, separados por vírgula)")
     ap.add_argument("--force", action="store_true", help="refaz mesmo se a prévia já existe")
     ap.add_argument("--dry-run", action="store_true", help="só calcula e lista; não grava nada")
@@ -303,7 +303,7 @@ def main():
     only = {x.strip().upper() for x in args.ids.split(",")} if args.ids else None
     exe = args.exe
     if not exe:
-        cands = [os.path.join(HERE, "..", "build", "Debug", "Pumpy.exe"), os.path.join(game, "NXTESTE.EXE"),
+        cands = [os.path.join(HERE, "..", "build", "Debug", "Pumpy.exe"), os.path.join(game, "NX2TESTE.EXE"),
                  os.path.join(game, "Pumpy.exe")]
         exe = next((os.path.abspath(c) for c in cands if os.path.exists(c)), None)
     rng = np.random.default_rng()

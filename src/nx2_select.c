@@ -24,8 +24,9 @@
 
 enum { UA = 0, UB = 1, UC = 2, UD = 3, LA = 4, LB = 5, LC = 6, UCMD = 7, UCOM = 8, UINTO = 9 };   /* UCOM = USB_COMMON (CUsbstate) */
 enum { SM_IN = 0, SM_NONE, SM_LEFT, SM_RIGHT };
-enum { SN_MOVE, SN_ACC, SN_CH0, SN_CH1, SN_CH2, SN_CH3, SN_CHGMOD, SN_MODE, SN_SELSTART, SN_START, SN_WRONG, SN_HIDDEN, SN_JOIN, SN_COUNT };
-static const char* const k_wav[SN_COUNT] = { "3-2.WAV", "ACC.WAV", "B08.WAV", "B09.WAV", "B10.WAV", "B11.WAV", "CHGMOD.WAV", "A_MODE.WAV", "A_START.WAV", "START.WAV", "WRONG.WAV", "CMD_IN.WAV", "JOIN.WAV" };
+enum { SN_MOVE, SN_ACC, SN_CH0, SN_CH1, SN_CH2, SN_CH3, SN_CHGMOD, SN_MODE, SN_SELSTART, SN_START, SN_WRONG, SN_HIDDEN, SN_JOIN, SN_LOCKOFF, SN_COUNT };
+static const char* const k_wav[SN_COUNT] = { "3-2.WAV", "ACC.WAV", "B08.WAV", "B09.WAV", "B10.WAV", "B11.WAV", "CHGMOD.WAV", "A_MODE.WAV", "A_START.WAV", "START.WAV", "WRONG.WAV", "CMD_IN.WAV", "JOIN.WAV",
+                                             "LOCKOFF.WAV" /* EFF_LOCK_OFF (SFX_SELECT.LUA) */ };
 static int s_snd[SN_COUNT];
 static bool s_sndInit;
 static void snd(int k) { if (s_snd[k] >= 0) Audio_Play(s_snd[k], false); }
@@ -81,6 +82,14 @@ static bool    s_end, s_endStarted;        /* m_bEnd / SetEnd já executado */
 static int     s_endCnt;           /* m_Cnt */
 static int     s_prevSong = -1;    /* índice (da tabela) da música cuja prévia está carregada/pedida */
 
+/* compra por mileage (select.cpp): LOCK_PROCESS_* (449), m_iLockProcess / m_iLockProcPlayer, g_Mileage (songmanager.cpp:746) */
+enum { LP_IN, LP_LOOP, LP_CANCEL, LP_BREAK, LP_ERROR, LP_NONE };
+static int     s_lockProc = LP_NONE, s_lockPlayer = -1;
+static int     s_gMileage;         /* g_Mileage: maior mileage de usuário mostrado (SetUserMileage); usado em UpdateFlags */
+static int     s_rmode;            /* m_iCurrentScreenState visto por SetScreen (modo passado a reorganize) */
+static BGALayerSrc s_userMil[11], s_songMil[12], s_modeMil[10], s_usedMil[10];   /* m_pMileageSpr / SongMileageSpr / ModeMileageSpr / UsedMileageSpr */
+static const char* const k_mileageScene = "unlock_mileage_in_(1000)";             /* m_iMileageScene (select.cpp:1204) */
+
 extern unsigned Title_GetJoinedMask(void);
 int  Texture_Wrap(int slot, unsigned glId, int w, int h);   /* texture.c */
 void Texture_Unwrap(int slot);
@@ -91,8 +100,51 @@ static void cmdSessionInit(void);
 /* ---- lista (GetEnabledSongList) -------------------------------------------------------------- */
 static bool twoPlayers(void) { return (s_active & 3) == 3; }
 
+/* CSongManager::UpdateFlags (songmanager.cpp:840), chamado no início de GetEnabledSongList (:750).
+ * Mapa do SongList_t do piu para os nossos campos: bEnable_m = extra.enableM, bHidden_m = extra.hiddenM,
+ * bEnable_play = e->avail = extra.enablePlay, bHidden_play = extra.hiddenPlay, bEnableMode_m[] = e->lock[],
+ * bEnableMode_play[] = extra.enableModePlay[], ModeMileage = extra.modeMileage, SongMileage = extra.songMileage.
+ * g_Mileage (songmanager.cpp:746) = s_gMileage: o maior mileage de usuário mostrado na Select (SetUserMileage, select.cpp:3027). */
+static void updateFlags(void)
+{
+    const int g_Mileage = s_gMileage;
+    const Nx2Stat* ms = &g_nx2Opt.m_Stat;                  /* g_Option.m_Stat */
+    for (int i = 0; i < SONG_TABLE_COUNT; i++) {
+        TrackEntry* s = &g_songTable[i];
+        Nx2SongExtra* x = &g_nx2SongExtra[i];   /* o piu grava a tabela em RAM */
+        if (ms->bmUnlock[i] & (0x40 | 0x80)) { x->enableM = 1; x->hiddenM = 0; }          /* eUnlock | eReveal */
+        x->enablePlay = x->enableM; s->avail = x->enablePlay;
+        x->hiddenPlay = x->hiddenM;
+        for (int a = 0; a < 5; a++) {
+            if (ms->bmUnlock[i] & (1 << a)) { s->lock[a] = 1; x->modeMileage[a] = 0; }
+            if (s->level[a] < 0) s->lock[a] = 0;
+            x->enableModePlay[a] = s->lock[a];
+        }
+        /* Pawprint: Tell Me! (0xE31 / 0xE77) liberadas com o idioma coreano */
+        if ((s->id == 0xE31 || s->id == 0xE77) && g_nx2Opt.g_Language == 0) { x->enablePlay = 1; s->avail = 1; x->hiddenPlay = 0; }
+    }
+    for (int p = 0; p < 2; p++) {
+        if (!((s_active >> p) & 1) || !g_nx2HasProfile[p]) continue;   /* ActivePlayer e HasUsb */
+        const Nx2Stat* ps = &g_nx2Prof[p];
+        for (int i = 0; i < SONG_TABLE_COUNT; i++) {
+            TrackEntry* s = &g_songTable[i];
+            Nx2SongExtra* x = &g_nx2SongExtra[i];
+            if (s->id == 0xE01 || s->id == 0xE18) { x->enablePlay = 1; s->avail = 1; x->hiddenPlay = 0; }
+            if (x->songMileage <= 300 && x->songMileage > 0) x->hiddenPlay = 0;
+            if (ps->bmUnlock[i] & 0x40) { x->enablePlay = 1; s->avail = 1; }              /* eUnlock */
+            if (ps->bmUnlock[i] & 0x80) x->hiddenPlay = 0;                                  /* eReveal */
+            for (int a = 0; a < 5; a++) {
+                if (s->level[a] < 0) continue;
+                if (((ps->bmUnlock[i] & (1 << a)) && g_Mileage >= x->modeMileage[a]) || !x->modeMileage[a])
+                    x->enableModePlay[a] = 1;
+            }
+        }
+    }
+}
+
 static void buildList(void)
 {
+    updateFlags();
     s_count = 0;
     for (int i = 0; i < SONG_TABLE_COUNT; i++) {
         const TrackEntry* e = &g_songTable[i];
@@ -171,6 +223,39 @@ static void setCover(int slot, int songIdx)
     if (tex >= 0) g_game.sprTiles[tile].texId = tex;
 }
 
+/* ---- mileage (SetUserMileage / SetSongMileage / SetModeMileage / SetUsedMileage, select.cpp:3017-3089) ---------------- */
+static int pMileage(int p) { return g_nx2HasProfile[p] ? g_nx2Prof[p].iMileage : 0; }   /* g_UsbManager[p].m_Stat.iMileage (0 sem pendrive: Clear) */
+
+static void setUserMileage(int player, int mileage)       /* player = lado 1P/2P; 7 dígitos em UA 37 + i + player * 8 */
+{
+    int value = mileage;
+    if (value > 9999999) value = 9999999;
+    if (value > s_gMileage) s_gMileage = value;
+    for (int i = 0; i < 7; i++) { BGA_SetLayerSrc(UA, 37 + i + player * 8, &s_userMil[value % 10]); value /= 10; }
+}
+
+static void setSongMileage(int mileage)                   /* UB 61..65: sprite 11 = vazio; até 4 dígitos alinhados à direita */
+{
+    int value = mileage, cnt = 0;
+    if (mileage >= 1000) cnt = 4; else if (mileage >= 100) cnt = 3; else if (mileage >= 10) cnt = 2; else if (mileage >= 0) cnt = 1;
+    for (int i = 65; i >= 61; i--) BGA_SetLayerSrc(UB, i, &s_songMil[11]);
+    for (int i = 65; i > 65 - cnt; i--) { BGA_SetLayerSrc(UB, i, &s_songMil[value % 10]); value /= 10; }
+}
+
+static void setModeMileage(int player, int mileage)       /* UD 18/19 + player * 3: 2 dígitos */
+{
+    int value = mileage;
+    BGA_SetLayerSrc(UD, 19 + player * 3, &s_modeMil[value % 10]); value /= 10;
+    BGA_SetLayerSrc(UD, 18 + player * 3, &s_modeMil[value % 10]);
+}
+
+static void setUsedMileage(int mileage)                   /* UD 29..35: 7 dígitos do mileage que sobra após a compra */
+{
+    int value = mileage;
+    if (value > 9999999) value = 9999999;
+    for (int i = 29; i < 36; i++) { BGA_SetLayerSrc(UD, i, &s_usedMil[value % 10]); value /= 10; }
+}
+
 /* ---- SetScreen / ReorganizeScene --------------------------------------------------------------- */
 static void setScreen(int texL, int baseL, int lockL, int listIdx)
 {
@@ -179,11 +264,21 @@ static void setScreen(int texL, int baseL, int lockL, int listIdx)
         setCover(texL, s_list[listIdx]);
         BGA_SetLayerSrc(UB, baseL, &s_chScreen[e->channel % 7]);
     }
-    BGA_SetLayerSrc(UB, lockL, &s_lock[LK_NONE]);          /* sem músicas travadas neste marco (bEnable_play = 1) */
+    /* era: BGA_SetLayerSrc(UB, lockL, &s_lock[LK_NONE]);   (sem músicas travadas neste marco)
+     * select.cpp:2505 "Lock": !bEnable_play -> cadeado aberto + mileage da música no centro (só parado), senão fechado */
+    if (!e->avail) {
+        if (s_rmode == SM_NONE && (lockL == L_SLOCK_CA || lockL == L_SLOCK_CC || lockL == L_SLOCK_CD)) {
+            BGA_SetLayerSrc(UB, lockL, &s_lock[LK_OPEN]);
+            if (s_cur == listIdx) setSongMileage(g_nx2SongExtra[s_list[listIdx]].songMileage);
+        } else if (lockL != L_LOCK_NONE)
+            BGA_SetLayerSrc(UB, lockL, &s_lock[LK_CLOSE]);
+    } else
+        BGA_SetLayerSrc(UB, lockL, &s_lock[LK_NONE]);
 }
 
 static void reorganize(int mode)
 {
+    s_rmode = mode;
     if (s_count <= 0) return;
     s_ph = (mode == SM_LEFT || mode == SM_RIGHT);
     if (s_cTile[0] >= 0) g_game.sprTiles[s_cTile[0]] = s_cTileOrig;     /* sai do ladrilho do vídeo (se estava) */
@@ -318,6 +413,16 @@ void Nx2Select_Enter(void)
     for (int i = 0; i < COVER_CACHE; i++) s_cover[i].tex = -1;
     for (int i = 0; i < 100; i++) s_privTile[i] = -1;
 
+    /* select.cpp:996-1008: g_Mileage = 0; na Special, SetUserMileage de quem tem pendrive (e ainda grava g_Mileage) ANTES de
+     * GetEnabledSongList (UpdateFlags usa g_Mileage). O desenho dos dígitos vem abaixo, quando as camadas já foram carregadas.
+     * Quirk do original: o 2P também testa g_UsbManager[0].CheckUsb(). */
+    s_gMileage = 0; s_lockProc = LP_NONE; s_lockPlayer = -1;
+    if (s_special)
+        for (int p = 0; p < 2; p++)
+            if ((s_active & (1u << p)) && g_nx2HasProfile[p] && Nx2Profile_CheckUsb(0)) {
+                int v = g_nx2Prof[p].iMileage; if (v > 9999999) v = 9999999;
+                if (v > s_gMileage) s_gMileage = v;
+            }
     buildList();
     if (s_count <= 0) { Log_Print("NX2SELECT: lista vazia\n"); s_ok = false; }
     if (s_ok) {
@@ -330,6 +435,16 @@ void Nx2Select_Enter(void)
         s_ok &= BGA_GetLayerSrc(UB, 57, &s_lock[LK_CLOSE]);
         s_ok &= BGA_GetLayerSrc(UB, 56, &s_lock[LK_OPEN]);
         s_ok &= BGA_GetLayerSrc(UB, 58, &s_lock[LK_NONE]);
+        {   /* sem &= s_ok: a falta de um dígito não deve desligar a Select (o log avisa) */
+            bool mo = true;
+            for (int i = 0; i < 11; i++) mo &= BGA_GetLayerSrc(UA, 53 + i, &s_userMil[i]);
+            for (int i = 0; i < 12; i++) mo &= BGA_GetLayerSrc(UB, 69 + i, &s_songMil[i]);
+            for (int i = 0; i < 10; i++) { mo &= BGA_GetLayerSrc(UD, 65 + i, &s_modeMil[i]); mo &= BGA_GetLayerSrc(UD, 78 + i, &s_usedMil[i]); }
+            if (!mo) Log_Print("NX2SELECT: sprites de dígitos de mileage ausentes\n");
+        }
+        if (s_special)
+            for (int p = 0; p < 2; p++)
+                if ((s_active & (1u << p)) && g_nx2HasProfile[p] && Nx2Profile_CheckUsb(0)) setUserMileage(p, g_nx2Prof[p].iMileage);
         if (!s_ok) Log_Print("NX2SELECT: alguma camada de origem não existe\n");
         static const int k_tex[] = { L_TEX_L01, L_TEX_L02, L_TEX_L03, L_TEX_L04A, L_TEX_R01, L_TEX_R02, L_TEX_R03,
                                      L_TEX_R04A, L_TEX_C, L_TEX_L04B, L_TEX_R04B };
@@ -417,7 +532,7 @@ void Nx2Select_Enter(void)
 static bool validMode(int m)       /* valid(m): nível existe, modo habilitado (EnableMode) e, com 2P, só até CRAZY */
 {
     const TrackEntry* e = &g_songTable[s_list[s_cur]];
-    return e->level[m] >= 0 && e->lock[m] != 0 && (!twoPlayers() || m <= 2);
+    return e->level[m] >= 0 && g_nx2SongExtra[s_list[s_cur]].enableModePlay[m] != 0 && (!twoPlayers() || m <= 2);
 }
 
 static int mmax(void) { return twoPlayers() ? 3 : N_MODES; }
@@ -469,6 +584,7 @@ static void setCurrentMode(int p, int mode)
         BGA_SetLayerSrc(UC, 0, &s_modeSingle[mode]);                 /* L_MODE_SINGLE */
     }
     setCurrentLV(p);
+    if (s_special) setModeMileage(p, g_nx2SongExtra[s_list[s_cur]].modeMileage[mode]);   /* select.cpp:2377 */
 }
 
 static void validateMode(void)
@@ -525,6 +641,7 @@ static void drawScore(void)
 {
     int si = s_list[s_cur];
     if (!g_songTable[si].avail) return;                                       /* bEnable_play */
+    if (s_special) BGA_ScenePlay(UD, "required_mileage", true);              /* select.cpp:2654 */
     if (twoPlayers()) {
         BGA_ScenePlay(UD, "dual_high_score_in", true);
         BGA_ScenePlay(UC, "dual_1p_kcal-vo2(all)", true);
@@ -678,10 +795,22 @@ static bool repeatHit(int p, int k, PadButton b)          /* BN_x PRESS ou HOLD 
     return true;
 }
 
+/* BN_1/BN_3/BN_7/BN_9 durante LOCK_PROCESS_LOOP (select.cpp:2027, 2072, 2129, 2172) */
+static void lockCancel(void)
+{
+    if (s_lockProc != LP_LOOP) return;
+    s_lockProc = LP_CANCEL;
+    BGA_SceneReset(UB, "unlock_cancel");
+    s_lockPlayer = -1;
+}
+
 static void move(int p, int k, PadButton b, int dir)
 {
     if (!repeatHit(p, k, b)) return;
     bool held = s_wasRepeat || (Input_IsPadDown(p, b) && !Input_IsPadHit(p, b));
+    if (dir > 0) s_lockPlayer = -1;                        /* BN_3: m_iLockProcPlayer = -1 antes de tudo */
+    BGA_SceneReset(UB, k_mileageScene);                    /* m_pBGAB->ResetScene(m_iMileageScene) */
+    lockCancel();
     previewStop();
     s_prevSong = -1;
     s_rankCnt = 0; s_rankAlpha = 0.f;
@@ -708,6 +837,7 @@ static void changeMode(int p, PadButton b, int dir)       /* BN_7 = anterior, BN
 {
     if (!Input_IsPadHit(p, b) && !(p == 0 && dbgKey(b))) return;
     int i = twoPlayers() ? p : 0;
+    lockCancel();
     s_arrowUp = dir < 0 ? "arrow_up_left" : "arrow_up_right";
     BGA_SceneReset(UA, s_arrowUp);
     BGA_SceneReset(UA, dir < 0 ? "arrow_up_left(effacts)" : "arrow_up_right(effacts)");
@@ -963,16 +1093,100 @@ static void commandsToGame(int speed[2], bool rv[2])
     }
 }
 
-/* CENTER (ProcessInput BN_5): 1º toque seleciona (A_START), 2º inicia (START); música bloqueada = WRONG.
- * Não portado ainda: mileage/travas (LOCK_PROCESS_*) e entrada tardia. */
+/* "not enough mileage" (LOCK_PROCESS_ERROR + EFF_WRONG), só se não houver um processo de lock em andamento */
+static void lockError(void)
+{
+    if (s_lockProc == LP_NONE && s_lockPlayer == -1) {
+        s_lockProc = LP_ERROR;
+        BGA_SceneReset(UB, "not enough mileage");
+        snd(SN_WRONG);
+    }
+}
+
+/* desconta o ModeMileage do modo atual do jogador q (só com pendrive que ainda responde) e grava o perfil (select.cpp:1909) */
+static void modeSpend(int q, int mm)
+{
+    if (mm && g_nx2HasProfile[q] && Nx2Profile_CheckUsb(q)) {
+        g_nx2Prof[q].iMileage -= mm;
+        if (g_nx2Prof[q].iMileage < 0) g_nx2Prof[q].iMileage = 0;
+        Nx2Profile_Save(q);
+    }
+}
+
+/* CENTER (ProcessInput BN_5, select.cpp:1794-1997): música travada com SongMileage = compra por mileage (LOCK_PROCESS_IN ->
+ * LOOP -> BREAK); 1º toque seleciona (A_START), 2º inicia (START) descontando o ModeMileage; música travada sem preço = WRONG.
+ * Não portado ainda: entrada tardia pelo CENTER fica em Nx2Select_Update (ProcessInput já cobre). */
 static void centerPress(int p)
 {
-    (void)p;
     const TrackEntry* e = &g_songTable[s_list[s_cur]];
-    if (s_selected) { snd(SN_START); s_end = true; return; }
+    const Nx2SongExtra* x = &g_nx2SongExtra[s_list[s_cur]];
+
+    if (!e->avail && x->songMileage) {
+        if (s_lockProc == LP_NONE && s_lockPlayer == -1) {
+            if (g_nx2HasProfile[p] && Nx2Profile_CheckUsb(p) && pMileage(p) >= x->songMileage) {
+                s_lockPlayer = p;
+                s_lockProc = LP_IN;
+                BGA_SceneReset(UB, "unlock_message_in");
+                setUsedMileage(pMileage(p) - x->songMileage);
+            } else {
+                s_lockProc = LP_ERROR;
+                BGA_SceneReset(UB, "not enough mileage");
+                snd(SN_WRONG);
+            }
+        } else if (s_lockProc == LP_LOOP) {
+            if (g_nx2HasProfile[p] && Nx2Profile_CheckUsb(p) && pMileage(p) >= x->songMileage) {
+                snd(SN_LOCKOFF);                           /* EFF_LOCK_OFF */
+                s_lockProc = LP_BREAK;
+                BGA_SceneReset(UB, "unlock_spend_message");
+                g_nx2Prof[p].bmUnlock[s_list[s_cur]] |= 0x40;                  /* eUnlock; GetSongRealIndex == índice da tabela */
+                g_nx2Prof[p].iMileage -= x->songMileage;
+                if (g_nx2Prof[p].iMileage < 0) g_nx2Prof[p].iMileage = 0;
+                setUserMileage(p, g_nx2Prof[p].iMileage);
+                Nx2Profile_Save(p);                        /* g_UsbManager[Player].SaveData() */
+                s_gMileage = 0;
+                if (s_special)
+                    for (int q = 0; q < 2; q++)
+                        if (s_active & (1u << q)) setUserMileage(q, pMileage(q));
+                int track = (int)e->id, pre = s_cur;
+                buildList();                               /* GetEnabledSongList: UpdateFlags já vê o bmUnlock novo */
+                int i = -1;                                /* IndexFromTrack */
+                for (int k = 0; k < s_count; k++) if ((int)g_songTable[s_list[k]].id == track) { i = k; break; }
+                if (i < 0) i = 0;
+                s_cur = i;
+                if (track != (int)g_songTable[s_list[s_cur]].id) { s_mode[0] = s_mode[1] = s_userMode[0] = s_userMode[1] = 0; }   /* MODE_NORMAL */
+                validateMode();
+                reorganize(s_state);
+                if (s_cur != pre) setBoardCH(false);
+                songText();
+                s_prevSong = -1;                           /* agora liberada: a prévia pode carregar (bEnable_play) */
+                s_lockPlayer = -1;
+            } else {
+                if (!Nx2Profile_CheckUsb(p)) Log_Print("NX2SELECT: pendrive do P%d nao responde (E_USB_DISCONNECTED)\n", p + 1);
+                s_lockProc = LP_ERROR;
+                BGA_SceneReset(UB, "not enough mileage");
+                snd(SN_WRONG);
+            }
+        }
+        return;
+    }
+
+    if (s_selected) {                                      /* run */
+        int mm = x->modeMileage[s_mode[p]];
+        if (pMileage(p) < mm) { s_selected = false; lockError(); return; }
+        int o = p ^ 1;
+        modeSpend(p, mm);
+        if (twoPlayers()) {
+            if (pMileage(o) < x->modeMileage[s_mode[o]]) s_mode[o] = s_mode[p];
+            else modeSpend(o, x->modeMileage[s_mode[o]]);
+        }
+        snd(SN_START);
+        s_end = true;
+        return;
+    }
     if (!e->avail) { snd(SN_WRONG); return; }
     s_selected = true;
-    if (s_state != SM_NONE) { s_state = SM_NONE; validateMode(); reorganize(s_state); setSceneAnimation(); }
+    if (pMileage(p) < x->modeMileage[s_mode[p]]) { s_selected = false; lockError(); }
+    else if (s_state != SM_NONE) { s_state = SM_NONE; validateMode(); reorganize(s_state); setSceneAnimation(); }
     BGA_SceneReset(UB, "song_click");
     snd(SN_SELSTART);
 }
@@ -1040,6 +1254,7 @@ void Nx2Select_Update(float dt)
         validateMode();
         setExerciseInfo();
         BGA_SceneReset(UD, "level_glow_channel_color");
+        BGA_SceneReset(UD, "required_mileage");               /* select.cpp:1347 */
         if (twoPlayers()) {
             BGA_SceneReset(UC, "dual_1p_kcal-vo2(all)");
             BGA_SceneReset(UC, "dual_2p_kcal-vo2(all)");
@@ -1101,8 +1316,39 @@ void Nx2Select_Update(float dt)
     }
 
     if (s_state == SM_NONE) Nx2Info_Update(dt);           /* DrawHScrollText so desenha (e anda) com a roda parada */
-    if (s_state == SM_NONE && !anyPadDown() && !s_previewOn && s_prevSong != s_list[s_cur]) previewStart();
+    if (s_state == SM_NONE && !anyPadDown() && !s_previewOn && s_prevSong != s_list[s_cur] && g_songTable[s_list[s_cur]].avail) previewStart();   /* select.cpp:1394: bEnable_play */
     if (s_previewOn && s_state == SM_NONE) previewUpdate(dt);
+}
+
+/* DrawMileage (select.cpp:2716): só na Special. A máquina de estados do lock avança aqui, como no original */
+static void drawMileage(void)
+{
+    BGA_ScenePlay(UA, "USER MILEAGE_1p", true);
+    BGA_ScenePlay(UA, "USER MILEAGE_2p", true);
+    switch (s_lockProc) {
+    case LP_IN:
+        BGA_ScenePlay(UB, "unlock_message_in", true);
+        if (BGA_SceneDone(UB, "unlock_message_in")) { s_lockProc = LP_LOOP; BGA_SceneReset(UB, "unlock_message_hold"); }
+        break;
+    case LP_LOOP:
+        BGA_ScenePlay(UB, "unlock_message_hold", true);
+        break;
+    case LP_BREAK:
+        BGA_ScenePlay(UB, "unlock_spend_message", true);
+        if (BGA_SceneDone(UB, "unlock_spend_message")) s_lockProc = LP_NONE;
+        break;
+    case LP_CANCEL:
+        BGA_ScenePlay(UB, "unlock_cancel", true);
+        if (BGA_SceneDone(UB, "unlock_cancel")) s_lockProc = LP_NONE;
+        break;
+    case LP_ERROR:
+        BGA_ScenePlay(UB, "not enough mileage", true);
+        if (BGA_SceneDone(UB, "not enough mileage")) s_lockProc = LP_NONE;
+        break;
+    default: break;
+    }
+    if (s_state == SM_NONE && s_lockProc != LP_BREAK && !g_songTable[s_list[s_cur]].avail)
+        BGA_ScenePlay(UB, k_mileageScene, true);
 }
 
 /* ---- Render ----------------------------------------------------------------------------------- */
@@ -1144,6 +1390,12 @@ void Nx2Select_Render(void)
     BGA_ScenePlay(UC, twoPlayers() ? "degree of difficulty_dual_1p_in" : "degree of difficulty_single_in", true);
     if (twoPlayers()) BGA_ScenePlay(UC, "degree of difficulty_dual_2p_in", true);
     BGA_ScenePlay(UB, s_special ? "special_channel_change_b" : "arcade_channel_change_b", true);
+    if (s_special) drawMileage();                          /* select.cpp:1440 (DrawGage não portado) */
     for (int p = 0; p < 2; p++) if (s_active & (1u << p)) iconDraw(p);   /* Select_DrawIcon */
+    if (s_lockProc == LP_LOOP && s_lockPlayer != -1) {     /* select.cpp:1546: cenas do BGA D do jogador do lock (1P_center_step / 2P_center_step) */
+        BGA_ScenePlay(UD, s_lockPlayer ? "2P_center_step" : "1P_center_step", true);
+        BGA_ScenePlay(UD, "next_mileage_in", true);
+        if (BGA_SceneDone(UD, "next_mileage_in")) BGA_ScenePlay(UD, "next_mileage_hold", true);
+    }
     if (s_joining) BGA_ScenePlay(UCOM, "USB_OTHER_PLAYER_IN", true);   /* era: UINTO, "USB_INTO_OTHER_PLAYER" */       /* CUsbstate::Draw: m_iJoinStep == E_JOIN_IN */
 }

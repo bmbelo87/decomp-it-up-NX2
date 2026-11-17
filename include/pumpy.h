@@ -278,6 +278,7 @@ extern int g_nxBankJudge[2][3][5], g_nxBankTotal[2][3];          /* estatisticas
 extern int g_nxBankMaxCombo[2][3], g_nxBankMaxMissCombo[2][3];
 extern bool g_nx2WorldBreak;       /* missão com Break ON (comando 'o'): só então a vida zerada dá Stage Break */
 int  Nx2World_LivesLeft(void);
+int  Nx2WG_ClearCond(int player, int idx, int rank);   /* F6 (statistics): CalcExpr da condição idx (0..3) */
 void Nx2WG_Enter(int player, int grade);   /* nx2_wgrade.c — CWorldGrade (resultado da missão); grade 0 S .. 5 F */
 bool Nx2WG_Update(float dt);
 void Nx2WG_Render(void);
@@ -299,7 +300,12 @@ void NxWorld_Enter(void);
 void NxWorld_Update(float dt);
 void NxWorld_Render(void);
 /* Modificadores da missão (2º campo da condição, parser 0x806b6ea) */
-typedef struct { unsigned flags; int units; int skin; int icons[4]; int nIcons; } NxMods;
+/* skins[]/nSkins: NX2 m_CurrentSkin[0..2] vindos dos "kX" do comando da missão, na ordem (playengine.cpp:963..979); a nota escolhe
+ * o slot por Id_Bank / 4. skin = skins[0] (a do jogador). */
+typedef struct { unsigned flags; int units; int skin; int icons[4]; int nIcons; int skins[3]; int nSkins;
+                 int multiBank;   /* comando 'b' = GAMEMODE_MULTIBANK (SEPERATE 1 da missão). Sem ele o original carrega o chart com
+                                   * singleBank (playengine.cpp:1341, step.cpp:932: Id_Bank &= 0xFC): tudo no banco 0, um julgamento por linha */
+               } NxMods;
 extern NxMods g_nxMods;
 bool Select_StartMission(int id, int diff, int level, unsigned joined);
 /* era: extern const TrackEntry. Deixou de ser const para o USE OLD DATA SONGS ligar e desligar
@@ -310,7 +316,7 @@ extern TrackEntry g_songTable[SONG_TABLE_COUNT];
  * do nx2src); enableM/hiddenM = estado da máquina, enablePlay/hiddenPlay = com os desbloqueios do jogador. */
 typedef struct { uint8_t censor, censorLock, enableM, hiddenM, enablePlay, hiddenPlay;
                  uint8_t enableModePlay[5]; int16_t songMileage; int16_t modeMileage[5]; } Nx2SongExtra;
-extern const Nx2SongExtra g_nx2SongExtra[SONG_TABLE_COUNT];
+extern Nx2SongExtra g_nx2SongExtra[SONG_TABLE_COUNT];
 
 /* ---------------------------------------------------------------------------------------------
  * NX2: arquivos de save (src/nx2_save.c). Layout derivado do nx2src (usbmanager.h/setupmgr.h/
@@ -896,6 +902,7 @@ void Audio_LoadAllWaves(void);
 extern int g_waveSoundIds[SND_COUNT];
 void Audio_Play(int id, bool loop);
 void Audio_Stop(int id);
+void Audio_Unload(int id);   /* libera a vaga do pool de sons */
 void Audio_StopAll(void);
 bool Audio_IsPlaying(int id);
 void Audio_SetVolume(int id, long volume);

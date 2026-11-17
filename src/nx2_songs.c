@@ -233,7 +233,7 @@ TrackEntry g_songTable[SONG_TABLE_COUNT] = {
 };
 
 /* campos do SongList_t que o TrackEntry da NX nao tem (mesma ordem de g_songTable) */
-const Nx2SongExtra g_nx2SongExtra[SONG_TABLE_COUNT] = {
+Nx2SongExtra g_nx2SongExtra[SONG_TABLE_COUNT] = {
     { 0, 0, 1, 0, 1, 0, { 0, 0, 0, 0, 0 }, 0, { 0, 0, 0, 0, 0 } }, /* 0 */
     { 0, 0, 1, 0, 1, 0, { 0, 0, 0, 0, 0 }, 0, { 0, 0, 0, 0, 0 } }, /* 1 */
     { 0, 0, 1, 0, 1, 0, { 0, 0, 0, 0, 0 }, 0, { 0, 0, 0, 0, 0 } }, /* 2 */
