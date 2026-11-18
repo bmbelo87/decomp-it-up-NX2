@@ -2336,6 +2336,8 @@ static void judgeRows(int p)
                 }
                 s_rowBank = g_chart->rows[ri].idBank;
                 s_rowLong = !(g_zHit[p][ri] & 0x8000);   /* bit 15 = tap pisado na linha */
+                /* hidden pisada: julgada pelo TEMPO (PERFECT..BAD), como no piu (JudgeLine 0x8075fc0: judge = Grade + 1 -> PostProcess 0x8073970);
+                 * so a hidden PERDIDA nao conta (sem MISS, sem total, sem quebrar combo: 0x80761fd). Tentativa anterior "sempre PERFECT" revertida. */
                 applyRowJudgment(p, jt);
                 if (g_misHiddenRow(p, ri) && jt != JT_MISS) g_nxMis[p].hidden++;   /* 0x806fb8e */
             }
