@@ -58,7 +58,10 @@ typedef enum {
     JOY_BIND_NONE = 0,
     JOY_BIND_BUTTON = 1,
     JOY_BIND_HAT = 2,
+    JOY_BIND_AXIS = 3,   /* gatilhos (L2/R2 do Xbox 360 = eixos 2 e 5, repouso -32768): vale quando o eixo passa de JOY_AXIS_ON */
 } JoyBindType;
+
+#define JOY_AXIS_ON 16384
 
 typedef struct {
     JoyBindType type;
@@ -249,6 +252,8 @@ void Input_GetButtonJoyName(int player, PadButton b, char* out, size_t outSize) 
                           (j->id & SDL_HAT_LEFT) ? "LEFT" :
                           (j->id & SDL_HAT_RIGHT) ? "RIGHT" : "?";
         snprintf(out, outSize, "J%d Hat %s", j->device + 1, dir);
+    } else if (j->type == JOY_BIND_AXIS) {
+        snprintf(out, outSize, "J%d Axis %d", j->device + 1, j->id);
     } else {
         snprintf(out, outSize, "--");
     }
@@ -378,6 +383,21 @@ bool Input_ProcessEvent(void* evp) {
             g_padJoy[g_listen.player][g_listen.button].id = ev->jbutton.button;
             g_listen.active = false;
             return true;
+        } else if (ev->type == SDL_JOYAXISMOTION) {
+            /* gatilho (L2/R2): só o sentido positivo (o repouso do gatilho no SDL é -32768) */
+            if (ev->jaxis.value > JOY_AXIS_ON) {
+                int dev = 0;
+                for (int i = 0; i < MAX_JOYSTICKS; i++) {
+                    if (g_joysticks[i] && SDL_JoystickInstanceID(g_joysticks[i]) == ev->jaxis.which) {
+                        dev = i; break;
+                    }
+                }
+                g_padJoy[g_listen.player][g_listen.button].type = JOY_BIND_AXIS;
+                g_padJoy[g_listen.player][g_listen.button].device = dev;
+                g_padJoy[g_listen.player][g_listen.button].id = ev->jaxis.axis;
+                g_listen.active = false;
+                return true;
+            }
         } else if (ev->type == SDL_JOYHATMOTION) {
             if (ev->jhat.value != SDL_HAT_CENTERED) {
                 int dev = 0;
@@ -436,6 +456,20 @@ bool Input_ProcessEvent(void* evp) {
         }
         break;
     }
+    case SDL_JOYAXISMOTION: {
+        if (ev->jaxis.value <= JOY_AXIS_ON) break;
+        int dev = 0;
+        for (int i = 0; i < MAX_JOYSTICKS; i++) {
+            if (g_joysticks[i] && SDL_JoystickInstanceID(g_joysticks[i]) == ev->jaxis.which) {
+                dev = i; break;
+            }
+        }
+        for (int p = 0; p < 2; p++)
+            for (int b = 0; b < PAD_BUTTONS_PER_PLAYER; b++)
+                if (g_padJoy[p][b].type == JOY_BIND_AXIS && g_padJoy[p][b].device == dev && g_padJoy[p][b].id == ev->jaxis.axis)
+                    g_padEdge[p] |= (1u << b);
+        break;
+    }
     case SDL_JOYHATMOTION: {
         int dev = 0;
         for (int i = 0; i < MAX_JOYSTICKS; i++) {
@@ -443,6 +477,10 @@ bool Input_ProcessEvent(void* evp) {
                 dev = i; break;
             }
         }
+        /* diagnóstico (issue #3, SOCD): a SDL repassa LEFT+RIGHT / UP+DOWN juntos (não limpa); registra quando vierem */
+        if (((ev->jhat.value & SDL_HAT_LEFT) && (ev->jhat.value & SDL_HAT_RIGHT)) ||
+            ((ev->jhat.value & SDL_HAT_UP) && (ev->jhat.value & SDL_HAT_DOWN)))
+            Log_Print("Input: hat do joystick %d com direcoes opostas juntas (valor 0x%X)\n", dev + 1, (unsigned)ev->jhat.value);
         for (int p = 0; p < 2; p++) {
             for (int b = 0; b < PAD_BUTTONS_PER_PLAYER; b++) {
                 if (g_padJoy[p][b].type == JOY_BIND_HAT &&
@@ -633,6 +671,12 @@ void Input_Update(void) {
                     int dev = g_padJoy[p][b].device;
                     if (dev >= 0 && dev < MAX_JOYSTICKS && g_joysticks[dev]) {
                         if (SDL_JoystickGetHat(g_joysticks[dev], 0) & g_padJoy[p][b].id)
+                            g_game.input.padState[p] |= (1u << b);
+                    }
+                } else if (g_padJoy[p][b].type == JOY_BIND_AXIS) {
+                    int dev = g_padJoy[p][b].device;
+                    if (dev >= 0 && dev < MAX_JOYSTICKS && g_joysticks[dev]) {
+                        if (SDL_JoystickGetAxis(g_joysticks[dev], g_padJoy[p][b].id) > JOY_AXIS_ON)
                             g_game.input.padState[p] |= (1u << b);
                     }
                 }
