@@ -128,7 +128,11 @@ bool Attract_HasCredit(void) {
 }
 
 void Attract_Idle(void) {
-    Audio_StopAll();            /* 0x4130F9..0x41310F */
+    /* era: Audio_StopAll();            (0x4130F9..0x41310F)
+     * Cortava o COIN2 que Arcade_ProcessCoin tocou no mesmo quadro em que o crédito encerrou a demo/atração.
+     * Agora para tudo menos os sons de moeda. */
+    for (int i = 0; i < MAX_SOUNDS; i++)
+        if (i != g_waveSoundIds[SND_COIN_CREDIT] && i != g_waveSoundIds[SND_COIN_PARTIAL]) Audio_Stop(i);
     if (s_attractWantTitle) {   /* CENTER durante a demo: Demo_End cai aqui */
         s_attractStep = 3;
         Game_ChangeState(STATE_CREDIT);
@@ -390,6 +394,13 @@ void Gamestate_UpdateIntro(float dt) {
             g_titleJoined = 0;
             g_titleFade = 0;
             s_attractWantTitle = false;   /* chegou ao TITLE */
+        }
+        /* Extra: com DEMO SOUND desligado o TITLE só toca com crédito, também durante a tela: moeda que fecha crédito liga
+         * a música e COIN CLEAR (sem crédito) a muta. Depois que alguém entrou o crédito já foi consumido: não mexe. */
+        if (g_game.svcDemoSound != 0 && g_titleMusic >= 0 && !(g_titleJoined & 3) && g_game.stateFrame > 1) {
+            bool tocando = Audio_IsPlaying(g_titleMusic);
+            if (Coin_HasCredit()) { if (!tocando) Audio_Play(g_titleMusic, true); }
+            else if (tocando) Audio_Stop(g_titleMusic);
         }
         /* NX2 CTitle::Run/End: sem moeda, depois de 3150 quadros a tela escurece em 60
          * e a atração segue (demo). Com moeda o TITLE fica; em FREE PLAY / EVENT o
