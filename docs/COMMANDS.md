@@ -28,7 +28,7 @@ Cada código é digitado no tapete do próprio jogador.
   primeiro segundo). Um código começado antes disso precisa ser refeito.
 - No ARCADE STATION e na SPECIAL ZONE com dois jogadores, cada um digita os próprios códigos; em
   Double e Nightmare os códigos de quem está jogando valem para o campo inteiro.
-- **GAME STYLE** (Service Menu → GAME OPTION): em `VANILLA` só valem os códigos do arcade original;
+- **GAME STYLE** (Service Menu → OTHER SETTINGS; na tela o valor aparece como `MODERN`, o `MODDED` deste texto): em `VANILLA` só valem os códigos do arcade original;
   em `MODDED` valem também os da seção [Extras do port](#extras-do-port-game-style--modded).
 
 ## Velocidade
@@ -99,7 +99,7 @@ Observações:
 
 ## GAME STYLE: o que muda no MODDED
 
-O GAME STYLE fica no Service Menu, em GAME OPTION. O padrão é `VANILLA`, que se comporta como o
+O GAME STYLE fica no Service Menu, em OTHER SETTINGS (a primeira linha). Na tela o valor aparece como `MODERN`; neste texto continua `MODDED`. O padrão é `VANILLA`, que se comporta como o
 arcade. Em `MODDED`:
 
 | O que | Como fica |
@@ -110,7 +110,7 @@ arcade. Em `MODDED`:
 | Músicas extras | Aparecem **Fighting Spirit** (H.O.T) e **Valenti** (BoA) no canal K-POP, e **Fighting Spirit Another** na SPECIAL ZONE. Os arquivos já estão no disco do NX; só não constam na lista do arcade. |
 | Atração em FREE PLAY / EVENT | A atração roda (logo, NEXCADE, abertura, título, demo, ranking, WPF2007) em vez de ficar presa no título. O CENTER leva ao título, e o título volta à atração sozinho. |
 | Dance Grade | São precisos três CENTER para pular a tela (no VANILLA, um). |
-| Opções extras no GAME OPTION | Aparecem quatro linhas abaixo do GAME STYLE (tabela seguinte). |
+| Opções extras em OTHER SETTINGS | Aparecem abaixo do GAME STYLE (tabela seguinte). |
 
 Opções que só existem, e só valem, com o estilo em `MODDED`:
 
@@ -187,7 +187,7 @@ E:\14_px3\game
 Sem a pasta da versão anterior as músicas continuam aparecendo e dá para jogar, só que sem capa,
 com a prévia padrão e sem disco. O `pumpy.log` mostra o que foi achado (procure por `OLDDATA:`).
 
-A linha da opção no GAME OPTION mostra a situação, ligada ou não: `DATA OK (67/67)` quando todas
+A linha da opção em OTHER SETTINGS mostra a situação, ligada ou não: `DATA OK (67/67)` quando todas
 as músicas têm capa, disco e áudio; `MISSING DATA (n/67)` quando falta algo em alguma; `NO OLD GAMES
 FOUND` quando não há nenhuma pasta de versão anterior. As músicas incompletas saem no `pumpy.log`.
 

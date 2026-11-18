@@ -653,6 +653,7 @@ typedef struct {
                              * anterior instalada ao lado (PUMPY.INI UseOldData, old_data.c) */
     bool useLocalProfile[2]; /* extra do port (só MODDED): o perfil do jogador vem da pasta local <jogo>/save/usb<N>,
                              * sem pendrive (PUMPY.INI UseLocalProfile0/1, nx2_save.c profRoot) */
+    bool unlockTellMe;      /* extra do port (só MODDED): libera Tell Me! (0xE31/0xE77) sem o idioma coreano (PUMPY.INI UnlockTellMe) */
     bool autoGenUsb;       /* extra do port (só MODDED): pendrive inserido sem nx2save.bin ganha um perfil novo
                              * (PUMPY.INI AutoGenUsb, nx2_save.c Nx2Profile_AutoGen) */
     bool gameStyleModded;   /* extra do port: GAME STYLE (PUMPY.INI GameStyle). false = VANILLA (só os

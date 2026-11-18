@@ -38,6 +38,7 @@ static bool loadIni(bool all)
         if (sscanf(line, "AutoplayKey=%d", &v) == 1) g_game.keyAutoplay = (v != 0);       /* extra do port (MODDED): F8 */
         if (sscanf(line, "DgTestKey=%d",   &v) == 1) g_game.keyDgTest   = (v != 0);       /* extra do port (MODDED): F12 */
         if (sscanf(line, "UseOldData=%d",  &v) == 1) g_game.useOldData  = (v != 0);       /* extra do port (MODDED): old_data.c */
+        if (sscanf(line, "UnlockTellMe=%d", &v) == 1) g_game.unlockTellMe = (v != 0);       /* extra do port (MODDED) */
         if (sscanf(line, "AutoGenUsb=%d",  &v) == 1) g_game.autoGenUsb  = (v != 0);       /* extra do port (MODDED): perfil automático */
         if (sscanf(line, "UseLocalProfile0=%d", &v) == 1) g_game.useLocalProfile[0] = (v != 0);   /* extra do port (MODDED) */
         if (sscanf(line, "UseLocalProfile1=%d", &v) == 1) g_game.useLocalProfile[1] = (v != 0);
@@ -98,6 +99,7 @@ void GameOption_Save(void)
         fprintf(f, "AutoplayKey=%d\n", (int)g_game.keyAutoplay);
         fprintf(f, "DgTestKey=%d\n", (int)g_game.keyDgTest);
         fprintf(f, "UseOldData=%d\n", (int)g_game.useOldData);
+        fprintf(f, "UnlockTellMe=%d\n", (int)g_game.unlockTellMe);
         fprintf(f, "AutoGenUsb=%d\n", (int)g_game.autoGenUsb);
         fprintf(f, "UseLocalProfile0=%d\n", (int)g_game.useLocalProfile[0]);
         fprintf(f, "UseLocalProfile1=%d\n", (int)g_game.useLocalProfile[1]);
@@ -121,6 +123,7 @@ void GameOption_Load(void)
     g_game.keyDgTest = false;
     g_game.useOldData = false;
     g_game.autoGenUsb = false;
+    g_game.unlockTellMe = false;
     g_game.useLocalProfile[0] = g_game.useLocalProfile[1] = false;
     g_game.gfxAspect  = 0;
     g_game.gfxLoadTime  = 1;      /* 1 = ARCADE (3s de espera na tela de título), 0 = FAST */

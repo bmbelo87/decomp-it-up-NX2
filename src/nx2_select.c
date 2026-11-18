@@ -121,7 +121,8 @@ static void updateFlags(void)
             x->enableModePlay[a] = s->lock[a];
         }
         /* Pawprint: Tell Me! (0xE31 / 0xE77) liberadas com o idioma coreano */
-        if ((s->id == 0xE31 || s->id == 0xE77) && g_nx2Opt.g_Language == 0) { x->enablePlay = 1; s->avail = 1; x->hiddenPlay = 0; }
+        /* extra do port: OTHER SETTINGS > UNLOCK TELL ME (só MODERN) libera sem o idioma coreano */
+        if ((s->id == 0xE31 || s->id == 0xE77) && (g_nx2Opt.g_Language == 0 || (g_game.unlockTellMe && g_game.gameStyleModded))) { x->enablePlay = 1; s->avail = 1; x->hiddenPlay = 0; }
     }
     for (int p = 0; p < 2; p++) {
         if (!((s_active >> p) & 1) || !g_nx2HasProfile[p]) continue;   /* ActivePlayer e HasUsb */

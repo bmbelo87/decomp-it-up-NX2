@@ -96,6 +96,7 @@ static const float SVC_PALETTE[7][3] = {
 #define SVC_PAGE_BUTTON_CONFIG 12
 #define SVC_PAGE_RESTRICT 14   /* extra do port: RESTRICTION */
 #define SVC_PAGE_USB 15        /* NX2: SETUP_MENU_USBBUS "USB DRIVE" (setup.cpp:1982) */
+#define SVC_PAGE_OTHER 16      /* extra do port: OTHER SETTINGS (GAME STYLE e os extras que dependem dele) */
 static int  g_svcPage;
 static int  g_svcOption;
 static int  g_svcCursor;
@@ -289,7 +290,7 @@ static void svcRenderFooter(void)
     switch (g_svcPage) {
     case 4: case 5:
         break;
-    case 0: case 6: case 7: case 10: case 13: case SVC_PAGE_GRAPHICS: case SVC_PAGE_BUTTON_CONFIG: case SVC_PAGE_USB:
+    case 0: case 6: case 7: case 10: case 13: case SVC_PAGE_GRAPHICS: case SVC_PAGE_BUTTON_CONFIG: case SVC_PAGE_USB: case SVC_PAGE_OTHER:
         svcText(236.0f, 36.0f, "MOVE   - TEST / UP / DOWN BUTTON");
         svcText(236.0f, 16.0f, "SELECT - SERVICE BUTTON");
         break;
@@ -338,6 +339,7 @@ static const struct { const char* name; int page; } SVC_TOP[] = {
     { "LANGUAGE (\xBE\xF0\xBE\xEE)", SVC_TOP_LANG },   /* SETUP_EN.LUA: "LANGUAGE (언어)" em CP949 */
     { "GRAPHICS SETTINGS", SVC_PAGE_GRAPHICS },       /* extra do port */
     { "BUTTON CONFIG",     SVC_PAGE_BUTTON_CONFIG },  /* extra do port */
+    { "OTHER SETTINGS",    SVC_PAGE_OTHER },          /* extra do port: GAME STYLE e extras (pedido do usuário) */
     { "",                  SVC_TOP_BLANK },
     { "EXIT",              9 },
 };
@@ -357,10 +359,10 @@ static void svcRenderMain(void)
     for (i = 0; i < SVC_TOP_COUNT; i++) {
         if (SVC_TOP[i].page == SVC_TOP_BLANK) continue;
         svcColorFor(i, g_svcOption);
-        svcText(276.0f, (float)(352 - i * 20), SVC_TOP[i].name);
+        svcText(276.0f, (float)(392 - i * 20), SVC_TOP[i].name);   /* era: 352; subiu 2 linhas (pedido do usuário) */
         if (SVC_TOP[i].page == SVC_TOP_LANG) {
             if (g_game.svcLangOption == 1) svcColor(SVC_SUCCESS);
-            svcText(404.0f, (float)(352 - i * 20), SVC_LANG_NX[g_game.svcLangOption & 3]);
+            svcText(404.0f, (float)(392 - i * 20), SVC_LANG_NX[g_game.svcLangOption & 3]);
         }
     }
 
@@ -824,19 +826,25 @@ static void svcRenderGameOption(void)
 /* era: SVC_GAMEOPT_ITEMS[15]; "USE OLD DATA SONGS" (15) é extra do port, só no MODDED (old_data.c) */
 /* era: [16]; "SAVE AND EXIT" (16) é extra pedido pelo usuário (o script do NX2 o deixa comentado) */
 /* era: [17]; "AUTOGEN USB PROFILE" (17) é extra do port, só no MODDED (nx2_save.c Nx2Profile_AutoGen) */
-static const char* SVC_GAMEOPT_ITEMS[18] = {
+/* era: [18]; "UNLOCK TELL ME" (18) é extra do port, só no MODERN (OTHER SETTINGS) */
+static const char* SVC_GAMEOPT_ITEMS[19] = {
     "GAME MODE", "LEVEL", "STAGE BREAK", "DEMO SOUND", "SHOW HELP",
     "DEFAULT STATION", "MERCY TICKET", "SCORE PER TICKET", "UNLOCK SPECIAL ZONE", "GAME STYLE",
     "", "DEFAULT SETTING", "EXIT", "AUTOPLAY KEY (F8)", "DG TEST KEY (F12)", "USE OLD DATA SONGS", "SAVE AND EXIT",
-    "AUTOGEN USB PROFILE"
+    "AUTOGEN USB PROFILE", "UNLOCK TELL ME"
 };
 /* linhas visíveis, de cima para baixo; devolve a quantidade */
 static int svcGameOptRows(int rows[20])
 {
     int n = 0;
-    for (int i = 0; i <= 7; i++) rows[n++] = i;
-    rows[n++] = 9;                       /* GAME STYLE */
-    if (g_game.gameStyleModded) { rows[n++] = 8; rows[n++] = 13; rows[n++] = 14; rows[n++] = 15; rows[n++] = 17; }   /* era: sem o 15 e o 17 */
+    /* era: for (int i = 0; i <= 7; i++) rows[n++] = i;
+     * Pedido do usuário: MERCY TICKET (6) e SCORE PER TICKET (7) DESATIVADOS (fora da lista); não reativar.
+     * Os itens, os valores da EEPROM (0xED3/0xED4) e os cases ficam preservados, só não aparecem nem são alcançados. */
+    for (int i = 0; i <= 5; i++) rows[n++] = i;
+    /* era: rows[n++] = 9; (GAME STYLE) + com MODDED: 8, 13, 14, 15, 17. Pedido do usuário: foram para OTHER SETTINGS
+     * (svcOtherRows); os cases abaixo ficam preservados, mas já não são alcançados daqui. */
+    /* rows[n++] = 9;
+    if (g_game.gameStyleModded) { rows[n++] = 8; rows[n++] = 13; rows[n++] = 14; rows[n++] = 15; rows[n++] = 17; } */
     rows[n++] = 10;                      /* MENU_BLANK */
     rows[n++] = 11;                      /* DEFAULT SETTING */
     rows[n++] = 16;                      /* SAVE AND EXIT */
@@ -862,12 +870,19 @@ static void svcGameOptionReset(void)
     Eeprom_Set32(0xECA, 0);         /* TRAINING STATION */
     Eeprom_Set8(0xED3, 0);          /* MERCY TICKET OFF */
     Eeprom_Set8(0xED4, 0);          /* SCORE PER TICKET OFF */
-    g_game.nxUnlockSpecial  = false;  /* extra do port */
-    g_game.gameStyleModded  = false;  /* extra do port: VANILLA */
-    g_game.keyAutoplay      = false;  /* extra do port */
-    g_game.keyDgTest        = false;  /* extra do port */
-    g_game.useOldData       = false;  /* extra do port */
-    g_game.autoGenUsb       = false;  /* extra do port */
+    /* era: os extras (UNLOCK SPECIAL ZONE, GAME STYLE, F8, F12, OLD DATA, AUTOGEN) eram zerados aqui. Agora ficam em
+     * OTHER SETTINGS e têm o próprio DEFAULT SETTING (svcOtherReset). */
+}
+
+static void svcOtherReset(void)
+{
+    g_game.nxUnlockSpecial  = false;
+    g_game.gameStyleModded  = false;  /* VANILLA */
+    g_game.keyAutoplay      = false;
+    g_game.keyDgTest        = false;
+    g_game.useOldData       = false;
+    g_game.autoGenUsb       = false;
+    g_game.unlockTellMe     = false;
 }
 
 static void svcRenderGameOption(void)
@@ -1000,6 +1015,100 @@ static void svcRenderGameOption(void)
             break;
         default:
             break;
+        }
+    }
+}
+
+/* ------------------------------------------ OTHER SETTINGS (extra do port)
+ * Pedido do usuário: tela própria com o GAME STYLE (VANILLA / MODERN) na primeira linha. Com MODERN aparecem as
+ * demais opções (antes ficavam abaixo do GAME STYLE na GAME OPTION). TEST move, SERVICE altera; o EXIT grava.
+ * Os ids dos itens são os de SVC_GAMEOPT_ITEMS. (gameStyleModded é o mesmo campo de sempre; só o rótulo mudou.) */
+static int svcOtherRows(int rows[14])
+{
+    int n = 0;
+    rows[n++] = 9;                                                       /* GAME STYLE */
+    if (g_game.gameStyleModded) { rows[n++] = 8; rows[n++] = 13; rows[n++] = 14; rows[n++] = 15; rows[n++] = 17; rows[n++] = 18; }
+    rows[n++] = 10;                                                      /* MENU_BLANK */
+    rows[n++] = 11;                                                      /* DEFAULT SETTING */
+    rows[n++] = 12;                                                      /* EXIT (grava) */
+    return n;
+}
+
+static void svcRenderOther(void)
+{
+    uint32_t hit = svcBitsHit();
+    svcColor(SVC_NORMAL);
+    svcText(276.0f, 428.0f, "OTHER SETTINGS");
+
+    int rows[14];
+    int nRows = svcOtherRows(rows);
+    if (g_svcCursor >= nRows) g_svcCursor = nRows - 1;   /* a lista encolhe ao voltar para VANILLA */
+    for (int row = 0; row < nRows; row++) {
+        float y = (float)(352 - row * 20);
+        int i = rows[row];
+        if (i == 10) continue;   /* MENU_BLANK */
+        svcColorFor(row, g_svcCursor);
+        svcText(196.0f, y, SVC_GAMEOPT_ITEMS[i]);
+        switch (i) {
+        case 9:
+            if (!g_game.gameStyleModded) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.gameStyleModded ? "MODERN" : "VANILLA");   /* era: "MODDED" */
+            break;
+        case 8:
+            if (!g_game.nxUnlockSpecial) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.nxUnlockSpecial ? "ON" : "OFF");
+            break;
+        case 13:  /* F8 liga/desliga o autoplay na música */
+            if (!g_game.keyAutoplay) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.keyAutoplay ? "ON" : "OFF");
+            break;
+        case 14:  /* F12 encerra a música no Dance Grade com valores fixos */
+            if (!g_game.keyDgTest) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.keyDgTest ? "ON" : "OFF");
+            break;
+        case 15:  /* capa, prévia e disco que faltam vêm de uma versão anterior (old_data.c) */
+            if (!g_game.useOldData) svcColor(SVC_SUCCESS);
+            {
+                char ob[48];
+                int oRoots, oOk, oTotal;
+                OldData_Status(&oRoots, &oOk, &oTotal);
+                const char* onoff = g_game.useOldData ? "ON" : "OFF";
+                if (oRoots == 0)        snprintf(ob, sizeof(ob), "%s - NO OLD GAMES FOUND", onoff);
+                else if (oOk == oTotal) snprintf(ob, sizeof(ob), "%s - DATA OK (%d/%d)", onoff, oOk, oTotal);
+                else                    snprintf(ob, sizeof(ob), "%s - MISSING DATA (%d/%d)", onoff, oOk, oTotal);
+                svcText(404.0f, y, ob);
+            }
+            break;
+        case 17:  /* pendrive sem nx2save.bin ganha um perfil novo (NX + 6 caracteres) */
+            if (!g_game.autoGenUsb) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.autoGenUsb ? "ON" : "OFF");
+            break;
+        case 18:  /* Tell Me! (Wonder Girls) liberada sem precisar do idioma coreano */
+            if (!g_game.unlockTellMe) svcColor(SVC_SUCCESS);
+            svcText(404.0f, y, g_game.unlockTellMe ? "ON" : "OFF");
+            break;
+        default:
+            break;
+        }
+    }
+
+    if (hit & SVC_BIT_TEST) {
+        do { g_svcCursor = (g_svcCursor + 1) % nRows; } while (rows[g_svcCursor] == 10);
+    } else if (hit & SVC_BIT_UP) {
+        do { g_svcCursor = (g_svcCursor + nRows - 1) % nRows; } while (rows[g_svcCursor] == 10);
+    }
+    if (hit & SVC_BIT_SERVICE) {
+        switch (rows[g_svcCursor]) {
+        case 9:  g_game.gameStyleModded = !g_game.gameStyleModded; break;
+        case 8:  g_game.nxUnlockSpecial = !g_game.nxUnlockSpecial; break;
+        case 13: g_game.keyAutoplay = !g_game.keyAutoplay; break;
+        case 14: g_game.keyDgTest = !g_game.keyDgTest; break;
+        case 15: g_game.useOldData = !g_game.useOldData; break;
+        case 17: g_game.autoGenUsb = !g_game.autoGenUsb; break;
+        case 18: g_game.unlockTellMe = !g_game.unlockTellMe; break;
+        case 11: svcOtherReset(); break;
+        case 12: GameOption_Save(); g_svcPage = 0; break;
+        default: break;
         }
     }
 }
@@ -1802,6 +1911,7 @@ void ServiceMenu_UpdateRender(void)
     case SVC_PAGE_BUTTON_CONFIG: svcRenderButtonConfig();  svcRenderFooter(); break;
     case SVC_PAGE_RESTRICT:      svcRenderRestrict();      svcRenderFooter(); break;
     case SVC_PAGE_USB:           svcRenderUsbDrive();      svcRenderFooter(); break;
+    case SVC_PAGE_OTHER:         svcRenderOther();         svcRenderFooter(); break;
     default: svcRenderFooter(); break;
     }
 }
