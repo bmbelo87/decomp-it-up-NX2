@@ -7,6 +7,8 @@
 !/IA_LOGO.png
 !/docs
 !/tools
+/tools/*
+!/tools/recomp_version.cmake
 !/third_party
 !/.github
 !/packaging
