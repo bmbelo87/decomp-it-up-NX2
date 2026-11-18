@@ -82,7 +82,7 @@ void Arcade_ProcessCoin(int type)
     /* O original distingue os dois casos por som: resto != 0 (moeda inserida
      * mas sem fechar crédito) toca um efeito, crédito fechado toca outro. */
     if (g_game.svcCoinTotal % g_game.svcCoin1 != 0) {
-        Audio_Play(g_waveSoundIds[SND_COIN_PARTIAL], false);   /* 01-1.WAV */
+        Audio_Play(g_waveSoundIds[SND_COIN_PARTIAL], false);   /* COIN1.WAV (era 01-1.WAV) */
         Log_Print("Coin: moeda parcial (tipo=%d) %d/%d\n", type,
                   g_game.svcCoinTotal % g_game.svcCoin1, g_game.svcCoin1);
     } else {

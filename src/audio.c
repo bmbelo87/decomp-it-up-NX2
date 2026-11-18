@@ -364,7 +364,7 @@ static const char* g_waveFiles[SND_COUNT] = {
     "RANK_F.wav", // SND_RANK_F
     "10-2.wav",   // SND_10_2
     "7-1.wav",    // SND_7_1
-    "01-1.wav",   // SND_COIN_PARTIAL
+    "COIN1.wav",  // SND_COIN_PARTIAL (era: "01-1.wav")
     "COIN2.wav",  // SND_COIN_CREDIT
     "10-1.wav",   // SND_10_1
     "CHGMOD.wav",     // SND_CHGMOD
