@@ -3446,6 +3446,13 @@ void Gameplay_Update(float dt)
         g_stageBreakFreezeTimer -= dt;
         if (g_stageBreakFreezeTimer < 0.0f) {
             g_stageBreakFreezeTimer = -1.0f;
+            /* ARCADE/SPECIAL: o estagio que quebrou mostra o kcal/VO2 do tempo que a musica durou (SPORTS) e soma na sessao do perfil */
+            if (g_hexSongIds && g_game.nxGameMode <= 1 && g_game.svcGameMode != 1 && !g_demoPlay) {
+                extern void Nx2Sess_AddFitness(int slot);
+                int slot = Result_StageSlot();
+                NxSports_Store(slot);
+                Nx2Sess_AddFitness(slot);
+            }
             Game_ChangeState(STATE_STAGE_BREAK);
         }
         return;
@@ -3454,13 +3461,6 @@ void Gameplay_Update(float dt)
     {
         bool hdAP = (g_game.selectedModeIndex >= 0 && g_game.selectedModeIndex < g_game.songDB.modeCount &&
                      strcmp(g_game.songDB.modes[g_game.selectedModeIndex].name, "HALFDOUBLE") == 0);
-            /* ARCADE/SPECIAL: o estagio que quebrou mostra o kcal/VO2 do tempo que a musica durou (SPORTS) e soma na sessao do perfil */
-            if (g_hexSongIds && g_game.nxGameMode <= 1 && g_game.svcGameMode != 1 && !g_demoPlay) {
-                extern void Nx2Sess_AddFitness(int slot);
-                int slot = Result_StageSlot();
-                NxSports_Store(slot);
-                Nx2Sess_AddFitness(slot);
-            }
         bool dnAP = (g_game.selectedModeIndex >= 0 && g_game.selectedModeIndex < g_game.songDB.modeCount &&
                     (strcmp(g_game.songDB.modes[g_game.selectedModeIndex].name, "DOUBLE") == 0 ||
                      strcmp(g_game.songDB.modes[g_game.selectedModeIndex].name, "NIGHTMARE") == 0));
