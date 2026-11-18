@@ -232,6 +232,19 @@ static int lifeLevel(void)
     return lvl;
 }
 
+/* Teto da vida = NX2 m_iLimit (player.cpp:80; piu 0x8070e2c): 1000 + 3 * nivel^2; no WORLD MAX o "#" da missao (GAGE_MAX) troca o limite
+ * e a vida comprada soma a ele (playengine.cpp:1230..1255). Usado pelo applyLife e pela pocao (ItemProc: life > m_iLimit -> m_iLimit). */
+static int lifeLimit(int player)
+{
+    int lv = g_nxLevel[player];
+    if (lv <= 0) lv = g_nxLevel[player ^ 1];   /* Double/Nightmare do P2: campo e o jogador 0 */
+    if (lv < 0) lv = 0;
+    if (lv > 30) lv = 30;
+    int limit = 1000 + 3 * lv * lv;
+    if (g_game.nxGameMode == 2) { if (g_nx2WGLimit) limit = g_nx2WGLimit; limit += g_nx2WGBonus; }
+    return limit;
+}
+
 static void applyLife(int player, JudgeType jt)
 {
     int  lvl   = lifeLevel();
@@ -275,13 +288,8 @@ static void applyLife(int player, JudgeType jt)
      * A barra mostra até 1000; o que passa é reserva invisível. Nível limitado a 30
      * como no NX2 (LevelLimit); no piu esse corte não foi conferido. */
     {
-        int lv = g_nxLevel[player];
-        if (lv <= 0) lv = g_nxLevel[player ^ 1];   /* Double/Nightmare do P2: campo é o jogador 0 */
-        if (lv < 0) lv = 0;
-        if (lv > 30) lv = 30;
-        int limit = 1000 + 3 * lv * lv;
-        /* NX2 WORLD MAX (playengine.cpp:1230..1255): # troca o limite; a vida comprada soma ao limite */
-        if (g_game.nxGameMode == 2) { if (g_nx2WGLimit) limit = g_nx2WGLimit; limit += g_nx2WGBonus; }
+        /* o calculo do limite foi para lifeLimit() (a pocao usa o mesmo) */
+        int limit = lifeLimit(player);
         if (*life > limit) *life = limit;
     }
     /* Exceed (0x409BC2..0x40A0CD): a vida em [+0x168] nunca é limitada —
@@ -580,7 +588,9 @@ static void misCollect(int p, uint8_t v, JudgeType jt)
     case 0x23: g_scrollSpeedTarget[p] = 1.0f; break;   /* 1x: 1000 */
     case 0x24:   /* pot: vida += tabela, até o máximo (0x80712d5) */
         *life += k_pot[k];
-        if (*life > 1000) *life = 1000;
+        /* era: if (*life > 1000) *life = 1000;   (limite fixo: com GAGE_MAX 2000 a vida cheia caia para 1000 = 50% da barra)
+         * nx2src player.cpp:366: if (life > m_iLimit) life = m_iLimit */
+        { int lim = lifeLimit(p); if (*life > lim) *life = lim; }
         break;
     case 0x25: case 0x26: case 0x27: case 0x28:   /* setas: direção da pista (0x8071303) */
         g_misTrack = v - 0x14;
