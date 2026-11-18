@@ -215,6 +215,16 @@ static void processInput(int p)
     }
 }
 
+/* sons da confirmação da estação (não conta a BGM nem o de mover): voz da estação, LIGHT (2º CENTER) e START (fim do tempo) */
+static bool confirmSoundPlaying(void)
+{
+    static const int k_voice[4] = { SN_TRAIN, SN_ARCADE, SN_WORLD, SN_SPECIAL };
+    int ids[3] = { k_voice[s_sel & 3], SN_LIGHT, SN_START };
+    for (int i = 0; i < 3; i++)
+        if (s_snd[ids[i]] >= 0 && Audio_IsPlaying(s_snd[ids[i]])) return true;
+    return false;
+}
+
 void Nx2Station_Update(float dt)
 {
     Movie_Update(dt);
@@ -225,7 +235,11 @@ void Nx2Station_Update(float dt)
         return;
     }
     if (s_phase == 2) {                                   /* End: fade de 60 quadros */
-        if (++s_cnt2 >= 60) leave();
+        /* era: if (++s_cnt2 >= 60) leave();
+         * Pedido do usuário: terminada a animação, a tela fica preta até acabar o .wav da seleção; só então vem a Select. */
+        s_cnt2++;
+        if (s_cnt2 == 60 && s_snd[SN_BGM] >= 0) Audio_Stop(s_snd[SN_BGM]);   /* a BGM para assim que a tela fica preta */
+        if (s_cnt2 >= 60 && (!confirmSoundPlaying() || s_cnt2 >= 60 + 600)) leave();
         return;
     }
     if (s_phase == 3) return;
@@ -268,7 +282,7 @@ void Nx2Station_Render(void)
         int a = s_cnt2 * 255 / 60; if (a > 255) a = 255;
         Render_Rect(0.0f, 0.0f, 640.0f, 480.0f, 0, 0, 0, (uint8_t)a);
         glColor4f(1, 1, 1, 1);
-        BGA_ScenePlay(BG, "sstation_out", true);
+        if (s_cnt2 < 60) BGA_ScenePlay(BG, "sstation_out", true);   /* depois: só o preto, esperando o .wav (Update) */
         return;
     }
     BGA_ScenePlay(BG, "sstation_loop", true);
