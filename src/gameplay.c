@@ -4882,7 +4882,14 @@ void Gameplay_Render(void)
                         !(hv == NT_HOLD_B && h > 0 && Z_PV(h - 1, panel) == 0)) continue;
                     int t; Z_TAIL(h, t);
                     if (t < 0) continue;
-                    Z_DRAW(h, t, false);
+                    /* nx2src DrawLongNote (playengine.cpp:2603..2635): com o long perdido (a cabeca ja passou do receptor, y >= STEP_Y) e o botao
+                     * apertado, a cabeca e desenhada NO RECEPTOR (y = STEP_Y): a parte que passou some enquanto se segura e volta ao soltar.
+                     * So vale se a ponta ainda nao passou (a nota final ainda esta pendente, Attr & bNeedCheck). */
+                    {
+                        float recvY_ = (float)(receptorY + rh2 / 2);
+                        bool pass_ = Z_ROWY(h) < recvY_ && Z_ROWY(t) >= recvY_ && holdPanelDown(p, panel);
+                        Z_DRAW(h, t, pass_);   /* era: Z_DRAW(h, t, false); */
+                    }
                     h = t;
                 }
                 #undef Z_TAIL
