@@ -774,6 +774,12 @@ static double getRowAtTimeFloat(double t);
  * acompanhando o BPM. Antes o port usava (frameCounter / 3) % 6 (20 fps fixos). */
 static int arrowAnimFrame(void)
 {
+    /* NX2 (nx2src playengine.cpp:1919): m_ArrowState = int(m_fCurTime / 50) % 6, m_fCurTime em ms. 6 quadros de 50 ms (ciclo de 300 ms),
+     * independente do BPM. O 6-quadros-por-batida abaixo era do Exceed (PUMPY.EXE 0x412905) e acompanhava o BPM. */
+    if (g_hexSongIds) {
+        int f = ((int)(g_songTime * 1000.0) / 50) % 6;
+        return f < 0 ? f + 6 : f;
+    }
     if (!g_chart || g_chart->segmentCount == 0) return 0;
     double row = getRowAtTimeFloat(g_songTime);
     double beats = 0.0;
@@ -3582,11 +3588,31 @@ void Gameplay_Update(float dt)
              * tick%120 <= 60, senão x2 (onda de 0,5 s); BPM > 180: x2 se
              * tick%90 <= 45, senão x1 (onda de 0,375 s). */
             if (g_game.cmdEarthworm[_p] && currentRow != g_ewLastRow[_p]) {
-                uint32_t tick = (uint32_t)((uint64_t)timeGetTime() * 240u / 1000u);
-                if (g_baseBpm <= 180.0)
-                    g_scrollSpeedTarget[_p] = (tick % 120 <= 60) ? 3.0f : 2.0f;
-                else
-                    g_scrollSpeedTarget[_p] = (tick % 90 <= 45) ? 2.0f : 1.0f;
+                /* NX2 (nx2src playengine.cpp:2886..2895, a cada troca de linha): o tempo e o da MUSICA em ms (m_fCurTime) e o limite de BPM e
+                 * o do bloco atual (msPerLine * nBeatSplit = 60000 / BPM < 333,3 ms = BPM > 180):
+                 *   BPM > 180: x1 se (ms % 360) > 180, senao x2;   BPM <= 180: x2 se (ms % 500) > 250, senao x3.
+                 * era (Exceed, PUMPY.EXE 0x4142a1): relogio de 240 Hz em tempo real e o BPM base da musica:
+                 *   uint32_t tick = (uint32_t)((uint64_t)timeGetTime() * 240u / 1000u);
+                 *   if (g_baseBpm <= 180.0) alvo = (tick % 120 <= 60) ? 3 : 2; else alvo = (tick % 90 <= 45) ? 2 : 1; */
+                if (g_hexSongIds && g_chart && g_chart->segmentCount > 0) {
+                    double msBeat = 60000.0 / (g_chart->segments[0].bpm > 0.0f ? (double)g_chart->segments[0].bpm : 120.0);
+                    for (uint32_t s_ = 0; s_ < g_chart->segmentCount; s_++) {
+                        uint32_t r0 = g_chart->segments[s_].rowStart;
+                        if ((uint32_t)currentRow >= r0 && (uint32_t)currentRow < r0 + g_chart->segments[s_].rowCount) {
+                            if (g_chart->segments[s_].bpm > 0.0f) msBeat = 60000.0 / (double)g_chart->segments[s_].bpm;
+                            break;
+                        }
+                    }
+                    int tms = (int)(g_songTime * 1000.0);
+                    if (msBeat < 1000.0 / 3.0) g_scrollSpeedTarget[_p] = ((tms % 360) > 180) ? 1.0f : 2.0f;
+                    else                       g_scrollSpeedTarget[_p] = ((tms % 500) > 250) ? 2.0f : 3.0f;
+                } else {
+                    uint32_t tick = (uint32_t)((uint64_t)timeGetTime() * 240u / 1000u);
+                    if (g_baseBpm <= 180.0)
+                        g_scrollSpeedTarget[_p] = (tick % 120 <= 60) ? 3.0f : 2.0f;
+                    else
+                        g_scrollSpeedTarget[_p] = (tick % 90 <= 45) ? 2.0f : 1.0f;
+                }
             }
             g_ewLastRow[_p] = currentRow;
 
