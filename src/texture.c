@@ -986,7 +986,10 @@ void Texture_Shutdown(void) {
     g_texGeneration++;
     for (i = 0; i < MAX_TEXTURES; i++) {
         if (g_game.textures[i].inUse) {
-            glDeleteTextures(1, &g_game.textures[i].id);
+            /* "<movie>" (Texture_Wrap) e um id GL do movie.c, que guarda g_mov->tex e nao recria: apagar aqui deixa o id
+             * livre p/ glGenTextures (ex.: o texto da Select) e o video regrava o quadro por cima dele. */
+            if (strcmp(g_game.textures[i].name, "<movie>") != 0)
+                glDeleteTextures(1, &g_game.textures[i].id);
         }
     }
     memset(g_game.textures, 0, sizeof(g_game.textures));
