@@ -3901,7 +3901,10 @@ void Gameplay_Update(float dt)
      *     linhas [chart+0xd39130]  (aqui: g_songTime >= duracao do chart);
      *   - a musica terminou: 0x4192a0() == 1 (BGM nao esta mais tocando). */
     /* Chart acabou: esperar o audio e o BGA (video) terminarem antes de ir para o Grade */
-    bool chartEnded = (g_chart && g_totalSongSeconds > 0 && g_songTime >= g_totalSongSeconds);
+    /* NX2 (nx2src playengine.cpp:2235): o gameplay termina QUANDO A MUSICA PARA (g_Music.IsStop()), nao pelo chart nem pelo video. Com audio o
+     * fim do chart nao encerra (as setas acabam e a musica segue ate o fim); sem audio vale o fim do chart.
+     * era: bool chartEnded = (g_chart && g_totalSongSeconds > 0 && g_songTime >= g_totalSongSeconds); */
+    bool chartEnded = (!g_hasAudio && g_chart && g_totalSongSeconds > 0 && g_songTime >= g_totalSongSeconds);
     if (chartEnded) {
         bool audioDone = !g_hasAudio || !BGM_IsPlaying();
         bool movieDone = !Movie_IsOpen() || Movie_HasEnded();
@@ -3916,13 +3919,12 @@ void Gameplay_Update(float dt)
         }
     }
     if (g_hasAudio && g_songTime > 1.0 && !BGM_IsPlaying()) {
-        bool movieDone = !Movie_IsOpen() || Movie_HasEnded();
-        if (movieDone || (g_totalSongSeconds > 0 && g_songTime >= g_totalSongSeconds + 4.0)) {
-            Log_Print("GP: music & movie ended (%.2f)\n", g_songTime);
-            BGM_Stop();
-            Game_ChangeState(STATE_DANCE_GRADE_ENTER);
-            return;
-        }
+        /* era: esperava o video acabar (Movie_HasEnded) ou chart + 4 s; o fundo 001.MOV em loop nunca acaba e o jogo ficava 4 s parado
+         * depois da musica (LIADZ2 Full: "music & movie ended (277.10)" = 273.1 + 4.0). nx2src: IsStop() -> Next() na hora. */
+        Log_Print("GP: music ended (%.2f)\n", g_songTime);
+        BGM_Stop();
+        Game_ChangeState(STATE_DANCE_GRADE_ENTER);
+        return;
     }
 
     // MCI: g_songTime continua avançando (+= dt), verificar por timeout
