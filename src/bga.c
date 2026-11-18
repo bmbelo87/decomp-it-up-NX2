@@ -623,7 +623,12 @@ static void renderOneLayer2D(BGALayer* layer, BGAKeyframe* state, int picVersion
             glPopMatrix();
             glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
         } else if (layer->aniFrameCount > 1 && layer->sprTileCount > 1) {
-            int aniIdx = Math_ROUND(layer->aniFrameCount * animT);
+            /* era (todas as versões): int aniIdx = Math_ROUND(layer->aniFrameCount * animT);
+             * BGA3 (NX2): o relógio da Select (time_a1 = dezenas, 9 tiles em 8100 quadros; time_a2 = unidades, 10 tiles por
+             * trecho de 900) troca o tile a cada 1/N do trecho. Com o arredondamento a troca vinha meio passo antes:
+             * as dezenas adiantavam 5 s (60 -> 50, 54 -> 44). Piso = tile k vale de k/N até (k+1)/N. */
+            int aniIdx = (picVersion == 3) ? (int)(layer->aniFrameCount * animT)
+                                           : Math_ROUND(layer->aniFrameCount * animT);
             if (aniIdx < 0) aniIdx = 0;
             if (aniIdx >= layer->sprTileCount) aniIdx = layer->sprTileCount - 1;
             int tileIdx = layer->sprTileStart + aniIdx;
