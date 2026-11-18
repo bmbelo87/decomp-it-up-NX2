@@ -257,6 +257,7 @@ extern int g_nxLevel[2];        /* nível do chart por jogador ([jogador+0], 0x8
 extern int g_nxDiffIdx[2];      /* dificuldade por jogador (0 N, 1 H, 2 C, 3 D, 4 NM) */
 void NxFont_Draw(float x, float y, const char* s);   /* nx_font.c: fonte do SETUP (CP949) */
 bool Gameplay_IsFrozen(void);  /* gameplay.c: stage break, tela parada */
+int  Result_StageSlot(void);     /* result.c: linha 0..2 (1st, 2nd, bonus) das telas SPORTS/sessao/IR */
 GameState NxSports_Route(GameState ns, bool fromStageBreak, int stage);
 void Nx2Select_Enter(void);        /* nx2_select.c — CSelect do NX2 (Arcade Station / Special Zone) */
 void Nx2Select_Update(float dt);

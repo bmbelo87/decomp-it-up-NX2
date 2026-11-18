@@ -801,7 +801,8 @@ void Game_Update(float dt) {
                 Movie_Close();
                 /* era: Game_ChangeState(STATE_GAMEOVER_ENTER); */
                 /* NX passo 19 (0x806005a): SPORTS se [0x81f8910] > 0 */
-                int sbStage = g_game.isBonusSong ? 3 : 2 - g_game.stageCount;
+                /* era: int sbStage = g_game.isBonusSong ? 3 : 2 - g_game.stageCount; */
+                int sbStage = Result_StageSlot();
                 if (g_game.nxGameMode == 2) {     /* flowcontrol.cpp StageBreak: WorldTour continua se ainda há vidas (bWTC) */
                     Log_Print("NX2WORLD: stage break, vidas restantes %d -> %s\n", Nx2World_LivesLeft(), Nx2World_LivesLeft() > 0 ? "SELECT" : "USBOUT (fim do crédito)");
                     Game_ChangeState(Nx2World_LivesLeft() > 0 ? STATE_SELECT : STATE_NX_USBOUT);

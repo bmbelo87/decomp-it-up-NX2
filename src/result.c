@@ -151,6 +151,18 @@ static int resStageIdx(void) {
     return (s < 0) ? 0 : (s > 2 ? 2 : s);
 }
 
+/* Linha (0..2 = 1st, 2nd, bonus) das telas SPORTS, da sessao USB e do IR. No ARCADE de 2 musicas (loading.c) o Final tem
+ * resStageIdx 2 e o bonus 3; as telas so tem 3 linhas: 1st -> 0, Final -> 1 (2nd), bonus -> 2 (3rd). Sem isso aparecia so 1st e 3rd
+ * e o bonus ficava de fora. Os outros usos de resStageIdx (razoes, regra do bonus) continuam como estavam. */
+int Result_StageSlot(void) {
+    int s = resStageIdx();
+    if (g_hexSongIds && g_game.nxGameMode == 0 && g_game.svcGameMode != 1 && !g_demoPlay) {
+        if (s == 2) return 1;
+        if (s == 3) return 2;
+    }
+    return s;
+}
+
 /* 0x40D0E7..0x40D2A8 */
 static GameState resNextState(void) {
     float r1 = (g_game.activePlayerMask & 1) ? resRatio(0) : 0.0f;
@@ -213,7 +225,7 @@ static GameState resNextState(void) {
 // Decide proximo estado baseado nas grades e contagem de stages
 GameState Result_GetNextState(void) {
     /* era: if (g_hexSongIds) return resNextState(); */
-    if (g_hexSongIds) return NxSports_Route(resNextState(), false, resStageIdx());   /* NX: passo 12 -> SPORTS */
+    if (g_hexSongIds) return NxSports_Route(resNextState(), false, Result_StageSlot());   /* era: resStageIdx() */   /* NX: passo 12 -> SPORTS */
     int g1 = calcGrade(g_game.stats.perfectCount[0], g_game.stats.greatCount[0],
                        g_game.stats.goodCount[0], g_game.stats.badCount[0],
                        g_game.stats.missCount[0], (int)g_game.stats.maxCombo[0]);
@@ -824,8 +836,9 @@ void Result_Enter(void) {
         int st = resStageIdx();
         if (st == 0) memset(g_stageRatio, 0, sizeof(g_stageRatio));
         /* IR: TOTAL_SCORE e m_PlayOrder[estágio] = índice em g_songTable (src/ir.c) */
-        IR_RecordStage(st, g_game.selectedSongIndex, g_game.stats.score);
-        NxSports_Store(st);   /* NX CDanceGrade 0x80735c9: kcal e VO2 do estágio */
+        int slot = Result_StageSlot();   /* era: st nas tres chamadas abaixo */
+        IR_RecordStage(slot, g_game.selectedSongIndex, g_game.stats.score);
+        NxSports_Store(slot);   /* NX CDanceGrade 0x80735c9: kcal e VO2 do estágio */
         for (int p = 0; p < 2; p++) {
             float r = resRatio(p);
             if (g_gradeCheat) r = 1.0f;   /* F12 no modo debug: m_ScoreJudge = 1.0 (NX2) */
@@ -834,7 +847,7 @@ void Result_Enter(void) {
             else        g_gradeP2 = resGradeOf(r, g_game.stats.missCount[1]);
         }
         /* WORLD MAX: a missão não passa pelo CDanceGrade; o mileage vem do CWorldGrade (nx2_wgrade.c) */
-        if (g_game.nxGameMode != 2) { float rr[2] = { g_stageRatio[0][st], g_stageRatio[1][st] }; int gg[2] = { g_gradeP1, g_gradeP2 }; Nx2Sess_StageDone(st, rr, gg); }   /* dancegrade.cpp:374/417: kcal, VO2, mileage e m_Info[] da sessão */
+        if (g_game.nxGameMode != 2) { float rr[2] = { g_stageRatio[0][st], g_stageRatio[1][st] }; int gg[2] = { g_gradeP1, g_gradeP2 }; Nx2Sess_StageDone(slot, rr, gg); }   /* dancegrade.cpp:374/417: kcal, VO2, mileage e m_Info[] da sessão */
     }
     s_cheatStage = g_gradeCheat;
     g_gradeCheat = false;
