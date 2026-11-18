@@ -420,7 +420,9 @@ void Nx2WG_Enter(int player, int grade)
         disp += (float)g_nx2WGBonus;
         s_gaugeVal = (int)(1000.0f * (float)g_game.stats.life[player] / disp);
         if (s_gaugeVal < 0) s_gaugeVal = 0;
-        if (s_gaugeVal > 999) s_gaugeVal = 999;            /* 3 dígitos: 100,0% não cabe no formato original */
+        /* era: if (s_gaugeVal > 999) s_gaugeVal = 999;   ("100,0% nao cabe": errado. worldmaxfont.cpp ScoreDraw2 desenha w + 1 glifos;
+         * com s_nd[12] = 3 sao 4 digitos + ponto, entao 1000 sai como 100.0% e a vida cheia nao fica presa em 99.9%) */
+        if (s_gaugeVal > 1000) s_gaugeVal = 1000;
     }
 }
 
