@@ -3352,6 +3352,12 @@ void Gameplay_Update(float dt)
         Demo_End();
         return;
     }
+    /* Demo Play não recebe input de jogo (só moeda/CENTER, lidos acima por Attract_HasCredit): zera os pads para o
+     * julgamento, os receptores e os efeitos nao verem pisada alguma (a demo anda por g_autoPanel). */
+    if (g_demoPlay) {
+        memset(g_game.input.padState, 0, sizeof(g_game.input.padState));
+        memset(g_game.input.padPrevState, 0, sizeof(g_game.input.padPrevState));
+    }
 
     /* Stage Break: freeze de 0.5s depois do trigger, antes de mostrar 083.DAT */
     if (g_stageBreakFreezeTimer >= 0.0f) {
