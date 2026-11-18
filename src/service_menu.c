@@ -275,8 +275,10 @@ static void svcRenderFooter(void)
     (void)buf;
     /* era (Prex3): "PUMP IT UP (PREX 3 / 3)" em (0,16) e "1999-2003 ANDAMIRO CO., LTD." em (0,0) */
     /* NX 0x80864e0: três linhas em x = 48 (Y para cima) */
-    svcText(48.0f, 64.0f, "PUMP IT UP: NX");
-    svcText(48.0f, 48.0f, "(C) 1999-2006 ANDAMIRO CO., LTD.");
+    /* era: "PUMP IT UP: NX" e "(C) 1999-2006 ANDAMIRO CO., LTD." (pedido do usuário: Decomp it Up: NX2, 1999-2007) */
+    /* GAME STYLE: VANILLA mostra o título do original, MODDED o do projeto */
+    svcText(48.0f, 64.0f, g_game.gameStyleModded ? "DECOMP IT UP: NX2" : "PUMP IT UP: NX2");   /* era: sempre "DECOMP IT UP: NX2" */
+    svcText(48.0f, 48.0f, "(C) 1999-2007 ANDAMIRO CO., LTD.");
     /* era: svcText(48.0f, 32.0f, "(BUILD:1.08)");  (build do piu original)
      * Pedido do usuário: mostra a versão do projeto, "RECOMP-<versão>". */
     svcText(48.0f, 32.0f, "(BUILD:RECOMP-" RECOMP_VERSION ")");
