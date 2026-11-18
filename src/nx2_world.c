@@ -1537,6 +1537,13 @@ void Nx2World_Update(float dt)
         else if (s_ev == EV_WARP_MAP) processInputInWarpMap(s_player);
         moveMapByPoint();
         if (s_ev == EV_NONE || s_ev == EV_WARP_MAP) s_timeAcc += dt;   /* m_iTimeCnt só conta sem evento ou no mapa de portais */
+        /* Pedido do usuario (diverge do original: ValidateMission so olha a vida, o portal custa 0 e era lancado como missao nula):
+         * com o cursor num portal o tempo para em 00 e nada e lancado; ao sair do portal para uma missao, ela entra. */
+        if (s_time <= 0 && isType(s_curM, T_WARP)) {
+            s_time = 0;
+            if (s_timeAcc > (double)SELECT_TIME) s_timeAcc = (double)SELECT_TIME;
+            return;
+        }
         if (s_time <= 0) {
             s_ev = EV_NONE;
             /* era: "ValidateMission: se não há vida para a missão atual, volta para a anterior (fase 2b); aqui só fecha" - o tempo
