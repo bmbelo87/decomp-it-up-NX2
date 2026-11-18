@@ -284,6 +284,7 @@ bool Nx2WG_Update(float dt);
 void Nx2WG_Render(void);
 GameState Nx2WG_Next(void);
 extern bool g_nx2WGLottery;     /* vidas do WORLD MAX (m_nWorldLife) */
+void NxUsbIn_Enter(void);        /* nx2_usbin.c — Begin, chamado em Game_ChangeState (main.c) */
 void NxUsbIn_Update(float dt);   /* nx2_usbin.c */
 void NxUsbIn_Render(void);
 void NxUsbOut_Update(float dt);  /* nx2_usbout.c */

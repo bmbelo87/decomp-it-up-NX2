@@ -269,7 +269,7 @@ static void processInput(int p, bool* leaveNow)
 
 void NxUsbIn_Update(float dt)
 {
-    if (g_game.stateFrame == 1) NxUsbIn_Enter();
+    /* era: if (g_game.stateFrame == 1) NxUsbIn_Enter();   (agora em Game_ChangeState, main.c) */
     Movie_Update(dt);
     if (!s_ok) { Game_ChangeState(Nx2Select_JoinPending() ? STATE_SELECT : STATE_STATION); return; }
 

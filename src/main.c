@@ -142,6 +142,9 @@ static void LoadBGAForState(GameState state) {
     /* NX CStation: Begin no próprio quadro da troca (sem quadro preto entre Title e Station) */
     /* era (NX): if (state == STATE_STATION) NxStation_Enter();  NX2: CStation com SELECT_STATION.DAT (nx2_station.c) */
     if (state == STATE_STATION) Nx2Station_Enter();
+    /* USB INPUT: Begin no próprio quadro da troca, como a Station. Antes rodava no quadro 1 do estado e o quadro 0 saía sem
+     * nada válido; agora o título fica congelado (música segue) durante a carga e o USB entra em sequência, sem tela escura. */
+    if (state == STATE_NX_USBIN) NxUsbIn_Enter();
 
     if (state == STATE_MENU_ENTER) {
         char path[MAX_PATH];
