@@ -680,7 +680,8 @@ static void drawScore(void)
     if (highscore > 0) {
         char buf[16];
         snprintf(buf, sizeof(buf), "%d", highscore);
-        rankPrintf(320.f, 480.f - 333.f, "%d", buf, s_rankAlpha);
+        /* era: rankPrintf(320.f, 480.f - 333.f, "%d", buf, s_rankAlpha);   (centrava por strlen("%d") = 2: deslocava p/ a direita) */
+        rankPrintf(320.f, 480.f - 333.f, buf, buf, s_rankAlpha);
     }
     s_rankCnt++;
 }
