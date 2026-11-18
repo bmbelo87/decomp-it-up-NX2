@@ -674,6 +674,19 @@ static void divApplyBranch(int p, int hitRow)
  * casa -> fica o atual. As linhas do ramo substituem as da seção no chart tocável (todos os ramos têm o mesmo número de linhas). */
 static int g_nxDv[2][10];
 static int g_nxDivCur[STEP_DIV_MAX_PAGES];
+/* m_dv do nx2src (player.h:115; indices ePerfect..eMiss = 0..4, eStepG = 5, eStepW = 6, eStepA..C = 7..9):
+ *  - 0..4 contam a cada julgamento (CPlayer::JudgeStep_PostProcess, playengine.cpp:3350)
+ *  - 0..6 voltam a zero quando o jogador troca de bloco (CPlayEngine::DrawStep, playengine.cpp:2839, eDivLocalTypeMax = eStepA = 7)
+ *  - 7..9 (A, B, C) acumulam entre blocos.
+ * Aqui os julgamentos saem das contagens de g_game.stats menos a base guardada na troca de bloco. */
+static int g_nxDvBlk[2] = { -1, -1 };
+static int g_nxDvBase[2][5];
+static int nxDvGet(int p, int q)
+{
+    if (q >= 5) return g_nxDv[p][q];
+    const int* c[5] = { g_game.stats.perfectCount, g_game.stats.greatCount, g_game.stats.goodCount, g_game.stats.badCount, g_game.stats.missCount };
+    return c[q][p] - g_nxDvBase[p][q];
+}
 static void nxDivSpecialHit(int p, int id, int hitRow)
 {
     if (!g_chart || !g_chart->isNX10 || id < 0 || id > 4) return;
@@ -689,7 +702,7 @@ static void nxDivSpecialHit(int p, int id, int hitRow)
                 int mn = c[2 * q], mx = c[2 * q + 1];
                 if (!mn && !mx) continue;
                 has = true;
-                if (g_nxDv[p][q] < mn || mx < g_nxDv[p][q]) { ok = false; break; }
+                if (nxDvGet(p, q) < mn || mx < nxDvGet(p, q)) { ok = false; break; }   /* era: g_nxDv[p][q] (julgamentos nunca eram contados) */
             }
             if (has && ok) chosen = br;
         }
@@ -704,6 +717,30 @@ static void nxDivSpecialHit(int p, int id, int hitRow)
             misExtractRows(s, s + n, NULL, NULL);
         }
         g_nxDivCur[i] = chosen;
+    }
+}
+
+/* Sorteio de ramo na carga (CStep::Load, nx2src step.cpp:63..75; conferido no piu 0x807f720..0x807f8c6): para cada bloco cujo 1o ramo
+ * tem DivInfo com Min[0] != 0 e Max[0] == 0:
+ *   Min[0] == 1 -> ramo = rand() / 16 % nDiv   (sorteio: Hidden Parts, EF074, todas as secoes com ramos)
+ *   Min[0] == 2 -> ramo = o do bloco anterior (0 se o anterior nao e Division)
+ * O nx2src escreve "Max[0] != 0"; o piu testa Max[0] == 0, que e o que os charts trazem (Min=1, Max=0). Sem isso o ramo 0 ficava
+ * fixo. Vem antes de misExtract para os itens e especiais sairem do ramo sorteado. */
+static void nxDivRandomInit(void)
+{
+    if (!g_chart || !g_chart->isNX10) return;
+    for (int i = 0; i < g_chart->divPageCount; i++) {
+        const int32_t* c = g_chart->divPages[i].cond[0];
+        int nb = g_chart->divPages[i].branchCount, chosen = -1;
+        if (nb < 2 || c[0] == 0 || c[1] != 0) continue;
+        if (c[0] == 1) chosen = (rand() / 16) % nb;
+        else if (c[0] == 2) chosen = (i > 0 && g_chart->divPages[i - 1].rowStart == g_chart->divPages[i].prevStart) ? g_nxDivCur[i - 1] % nb : 0;
+        if (chosen < 0) continue;
+        uint32_t st = g_chart->divPages[i].rowStart, n = g_chart->divPages[i].rowCount;
+        if (st + n > g_chart->rowCount || !g_chart->divPages[i].branchRows[chosen]) continue;
+        memcpy(&g_chart->rows[st], g_chart->divPages[i].branchRows[chosen], n * sizeof(StepRow));
+        g_nxDivCur[i] = chosen;
+        Log_Print("DIV(NX): sorteio na carga: secao em %u -> ramo %d de %d (Min[0]=%d)\n", st, chosen, nb, c[0]);
     }
 }
 
@@ -1610,12 +1647,14 @@ static bool loadChartForSong(int songId, int diffTier, const char* modeName)
     }
     memset(g_nxDv, 0, sizeof(g_nxDv));
     memset(g_nxDivCur, 0, sizeof(g_nxDivCur));
+    memset(g_nxDvBase, 0, sizeof(g_nxDvBase)); g_nxDvBlk[0] = g_nxDvBlk[1] = -1;
     if (g_chart->divPageCount > 0 && !g_chart->isNX10) {   /* .NX: a Division das missões é o nxDivSpecialHit (g_misSpec) */
         for (int p = 0; p < 2; p++)
             g_divSpec[p] = (uint8_t*)calloc((size_t)g_chart->rowCount * 5, 1);
         divExtractSpecials(0, g_chart->rowCount);
         Log_Print("DIV: %d paginas\n", g_chart->divPageCount);
     }
+    nxDivRandomInit();   /* sorteio dos ramos da Division (.NX), antes da extracao dos itens/especiais */
     misExtract();   /* NX WORLD TOUR */
 
     g_chart->totalNotes = 0;
@@ -2156,9 +2195,25 @@ static JudgeType rowResult(int p, int ri)
     return (JudgeType)(JT_PERFECT + r);
 }
 
+/* DrawStep (playengine.cpp:2839): ao trocar de bloco (secao do .NX) zera m_dv[0..6] do jogador */
+static void nxDvTick(int p)
+{
+    if (!g_chart || !g_chart->isNX10 || g_chart->divPageCount <= 0 || !g_chart->secRow || g_chart->secCount == 0) return;
+    uint32_t row = (uint32_t)getRowAtTime(g_songTime);
+    int blk = 0;
+    for (uint32_t s = 0; s < g_chart->secCount; s++) { if (g_chart->secRow[s] <= row) blk = (int)s; else break; }
+    if (blk == g_nxDvBlk[p]) return;
+    g_nxDvBlk[p] = blk;
+    g_nxDv[p][5] = g_nxDv[p][6] = 0;
+    g_nxDvBase[p][0] = (int)g_game.stats.perfectCount[p]; g_nxDvBase[p][1] = (int)g_game.stats.greatCount[p];
+    g_nxDvBase[p][2] = (int)g_game.stats.goodCount[p];    g_nxDvBase[p][3] = (int)g_game.stats.badCount[p];
+    g_nxDvBase[p][4] = (int)g_game.stats.missCount[p];
+}
+
 static void judgeRows(int p)
 {
     g_jp = p;
+    nxDvTick(p);
     if (!g_songLoaded || !g_chart || !g_zHit[p]) return;
     bool dn = isDNMode();
     int panCount = dn ? 10 : 5;

@@ -177,10 +177,13 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
     ch->segments = (struct StepSegment*)calloc(nSec, sizeof(*ch->segments));
     if (!ch->segments) { free(rows); ch->rows = NULL; return false; }
     ch->segmentCap = nSec;
+    ch->secRow = (uint32_t*)calloc(nSec, sizeof(uint32_t));   /* linha inicial de cada secao */
+    if (!ch->secRow) { free(rows); free(ch->segments); ch->rows = NULL; ch->segments = NULL; return false; }
 
     uint32_t row0 = 0, nseg = 0, merged = 0, prevRow0 = 0;
     int notes = 0;
     for (uint32_t s = 0; s < nSec; s++) {
+        ch->secRow[s] = row0;
         uint32_t so = rd32(b, len, 16 + 4 * s, &ok), bo = rd32(b, len, so + 4, &ok);
         float bpm = rdf(b, len, bo + 4, &ok), delay = rdf(b, len, bo + 0xC, &ok), spd = rdf(b, len, bo + 0x10, &ok);
         uint32_t n = rd32(b, len, bo + 0x1C, &ok);
@@ -232,9 +235,10 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
         prevRow0 = row0;
         row0 += n;
     }
-    if (!ok || nseg == 0) { free(rows); free(ch->segments); ch->rows = NULL; ch->segments = NULL; return false; }
+    if (!ok || nseg == 0) { free(rows); free(ch->segments); free(ch->secRow); ch->rows = NULL; ch->segments = NULL; ch->secRow = NULL; return false; }
 
     ch->rowCount = row0;
+    ch->secCount = nSec;
     ch->segmentCount = nseg;
     ch->bpm = ch->segments[0].bpm;
     ch->beatSplit = ch->segments[0].beatSplit;

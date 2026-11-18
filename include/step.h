@@ -99,6 +99,8 @@ typedef struct {
         uint8_t smooth;
     } *segments;       /* alocado: STX/SEE STEP_MAX_BLOCK_Y; NX10 = nBlock do arquivo (step.cpp: sem teto). Liberado em Step_FreeSong */
     uint32_t segmentCap;
+    uint32_t* secRow;  /* .NX: linha inicial de cada secao (bloco do nx2src); secCount = nBlock. Usado para zerar m_dv ao trocar de bloco (DrawStep) */
+    uint32_t secCount;
     bool isNX10;       /* chart lido de um .NX: segmentos com bpl/smooth, Speed<0 = Stop (nx2src step.cpp:87) */ // era [8] (7 splits); o original aceita 50 blocos Y
 
     /* Division (seção 7): o header da seção tem 50 contagens de blocos; cada

@@ -647,6 +647,9 @@ void Step_FreeSong(StepSong* song)
         song->charts[i].rows = NULL;
         free(song->charts[i].segments);
         song->charts[i].segments = NULL;
+        free(song->charts[i].secRow);
+        song->charts[i].secRow = NULL;
+        song->charts[i].secCount = 0;
         for (int pg = 0; pg < STEP_DIV_MAX_PAGES; pg++)
             for (int br = 0; br < 10; br++) {
                 free(song->charts[i].divPages[pg].branchRows[br]);
