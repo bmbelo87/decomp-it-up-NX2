@@ -2216,6 +2216,12 @@ static void nxDvTick(int p)
     g_nxDvBase[p][4] = (int)g_game.stats.missCount[p];
 }
 
+/* nota ESCONDIDA do .NX (StepRow.noteHid: bNeedCheck + bNoMiss sem bits de visibilidade): julgada, nunca desenhada, perdida nao da MISS */
+static bool hidNx(int ri, int panel)
+{
+    return g_chart && g_chart->isNX10 && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10 && g_chart->rows[ri].noteHid[panel];
+}
+
 static void judgeRows(int p)
 {
     g_jp = p;
@@ -2252,7 +2258,7 @@ static void judgeRows(int p)
         double diff = g_songTime - getRowTime(ri);
         if (diff < -badE) break;
         if (g_zDone[p][ri]) continue;
-        bool any = false, hitNow = false;
+        bool any = false, hitNow = false, holdConsumed = false;
         /* era: qualquer acerto (inclusive o long segurado) encerrava a busca; com um
          * long sendo segurado, o aperto de outra seta no mesmo quadro nunca chegava à
          * linha dele, virava MISS e o MISS soltava o long (que sumia). Só um aperto
@@ -2297,6 +2303,7 @@ static void judgeRows(int p)
             /* era: hitNow = true; */
             if (hitB[pan] && !holdHit && !autoHit) { hitNow = true; usedB[pan] = true; }
             if (ZJ_ISHOLD(v)) {
+                if (holdHit && v != NT_HOLD_T && !hidNx(ri, pan)) holdConsumed = true;   /* nx2src: cabeca/meio segurado consumido -> o quadro para (so a cauda libera) */
                 noteExplode(p, pan, ri);
                 ZJ_CLR(ri, pan);
                 g_zRowJ[p][ri] = (int8_t)JT_PERFECT;           /* [+0x1a] = 1 */
@@ -2346,6 +2353,9 @@ static void judgeRows(int p)
         (void)any;
         /* era: if (hitNow) break;   (um aperto resolvia só a primeira linha do quadro) */
         (void)hitNow;
+        /* nx2src step.cpp:957 (if (pLine2 && maskedHolds) break): com o botao do long ainda segurado, so uma linha dele e consumida por quadro;
+         * cabeca e cauda de um long curto nao somem no mesmo quadro. A cauda limpa o bit (maskedHolds &= ~bit) e nao para. */
+        if (holdConsumed) break;
     }
 
     /* 2) MISS: passou da janela de BAD com nota sem pisar -> um MISS na linha */
@@ -2369,7 +2379,13 @@ static void judgeRows(int p)
          * piu 0x806fd2b: resultado 5 (MISS) com máscara & 0x20 (linha só de hidden) sai sem
          * [+0x10]++ (totalstep) e sem 0x80706f0 — não conta MISS nem quebra combo */
         s_rowBank = g_chart->rows[ri].idBank;
-        if (missed) { if (!g_misHiddenRow(p, ri)) applyRowJudgment(p, JT_MISS); }
+        bool hidNxRow = false;   /* linha so de notas escondidas do .NX (nao-missao): bHidden = nomiss && !visible (piu JudgeLine 0x8075fc0) */
+        if (missed) {
+            bool anyN = false, allH = true;
+            for (int pan = 0; pan < panCount; pan++) { if (ZJ_V(ri, pan)) { anyN = true; if (!hidNx(ri, pan)) allH = false; } }
+            hidNxRow = anyN && allH;
+        }
+        if (missed) { if (!g_misHiddenRow(p, ri) && !hidNxRow) applyRowJudgment(p, JT_MISS); }   /* era: so !g_misHiddenRow */
         else if (g_zRowJ[p][ri]) {
             s_rowLong = !(g_zHit[p][ri] & 0x8000);
             applyRowJudgment(p, rowResult(p, ri));   /* era: (JudgeType)g_zRowJ[p][ri] */
@@ -4847,13 +4863,13 @@ void Gameplay_Render(void)
                 int held = g_holdRows[p][panel];
                 if (held >= 0) {
                     int t; Z_TAIL(held, t);
-                    if (t >= 0) { Z_DRAW(held, t, true); lastTail = t; }
+                    if (t >= 0) { if (!hidNx(held, panel)) Z_DRAW(held, t, true); lastTail = t; }   /* long escondido: nao desenha */
                 }
                 /* extra (MODDED): ponta já julgada, desenhada até a linha chegar ao receptor */
                 if (g_tailGhost[p][panel] >= 0) {
                     int gt = g_tailGhost[p][panel];
                     if (held >= 0 || gt >= rows || g_songTime >= getRowTime(gt)) g_tailGhost[p][panel] = -1;
-                    else Z_DRAW(gt, gt, true);
+                    else if (!hidNx(gt, panel)) Z_DRAW(gt, gt, true);
                 }
                 /* 2) cabeça acima da tela (não segurada): só se a linha inicial for
                  * corpo/ponta de um hold que ainda tem a cabeça no gráfico */
@@ -4882,6 +4898,7 @@ void Gameplay_Render(void)
                      * é o que sobra de um long solto no meio, que segue subindo. */
                     if (hv != NT_HOLD_H &&
                         !(hv == NT_HOLD_B && h > 0 && Z_PV(h - 1, panel) == 0)) continue;
+                    if (hidNx(h, panel)) { int th_; Z_TAIL(h, th_); if (th_ >= 0) h = th_; continue; }   /* long escondido (C4/C6/C7): nao desenha */
                     int t; Z_TAIL(h, t);
                     if (t < 0) continue;
                     /* nx2src DrawLongNote (playengine.cpp:2603..2635): com o long perdido (a cabeca ja passou do receptor, y >= STEP_Y) e o botao
@@ -5259,6 +5276,7 @@ void Gameplay_Render(void)
                     /* .NX de missao: seta so com bDrawBegin (0x20, Vanish) ou so com bDrawEnd (0x10, Appear); os modificadores
                      * Appear/Vanish limpam 0x20/0x10 (playengine.cpp:1399..1408); sem nenhum dos dois bits a seta nao e desenhada */
                     if (!isHalfDouble && g_chart && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10) {
+                        if (g_chart->rows[ri].noteHid[panel]) continue;   /* tap escondido (.NX): julgado, nunca desenhado */
                         int nvis = g_chart->rows[ri].noteVis[panel];
                         if (nvis) {
                             if (g_game.cmdAppear[p]) nvis &= ~2;

@@ -99,6 +99,9 @@ static void nxFillRow(StepRow* r, const uint16_t* c, int cols)
     for (int i = 0; i < cols && i < 10; i++) {
         int d = (cols == 6) ? 2 + i : i;
         r->noteBank[d] = ((c[i] & 7) >= 3) ? (uint8_t)(c[i] >> 8) : 0;
+        /* nota escondida: bNeedCheck + bNoMiss e nenhum bit de visibilidade (nx2src step.h; JudgeLine: bHidden = nomiss && !visible). Os taps hidden
+         * das missoes ja viram o codigo 0x0e (nxCell); aqui entram os longs hidden (C4/C6/C7) e os taps hidden das musicas normais */
+        if ((c[i] & 0x80) && (c[i] & 0x40) && !(c[i] & 0x30) && (c[i] & 7) >= 3 && !(s_nxMission && (c[i] & 7) == 3)) r->noteHid[d] = 1;
         if (s_nxMission && (c[i] & 7) == 3) { int vv = (c[i] >> 4) & 3; r->noteVis[d] = (vv == 1 || vv == 2) ? (uint8_t)vv : 0; }   /* 0x63 = bDrawBegin = Vanish */
     }
     r->half1.dl = v[0]; r->half1.ul = v[1]; r->half1.cn = v[2]; r->half1.ur = v[3]; r->half1.dr = v[4];
