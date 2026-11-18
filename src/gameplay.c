@@ -422,7 +422,7 @@ static uint8_t* g_misSpec;
 static int g_misTrack;          /* [0xa7f4a60]: 0x11 ud (normal), 0x12 rd, 0x13 dd, 0x14 ld */
 static int g_misFlash[2];       /* +0x4f0 do item Flash (wea) */
 static int g_misWhite[2];       /* +0x4ec: tela branca da mina e das setas de pista, 50 quadros */
-static int g_misSndMine = -1;   /* EFF_ITEM_MINE = WAVE/B09.WAV (SFX_GLOBAL.LUA) */
+static int g_misSndMine = -1;   /* EFF_ITEM_MINE = WAVE/BOMB.WAV (SFX_GLOBAL.LUA do NX2; era B09.WAV, do NX) */
 static int g_misItemSpr[21];   /* índice do 1º tile de item_<nome>.spr, -1 sem */
 /* era: linha hidden = QUALQUER coluna hidden (as 10, sem olhar o jogador).
  * static bool g_misHiddenRow(int ri) {
@@ -457,7 +457,7 @@ static void misExtract(void)
     g_misTrack = (g_game.cmdUnderAttack[0] || g_game.cmdUnderAttack[1]) ? 0x13 : 0x11;
     g_misFlash[0] = g_misFlash[1] = 0;
     g_misWhite[0] = g_misWhite[1] = 0;
-    if (g_misSndMine < 0) g_misSndMine = Audio_LoadWaveFile("B09.WAV");
+    if (g_misSndMine < 0) g_misSndMine = Audio_LoadWaveFile("BOMB.WAV");   /* era: "B09.WAV" (voz do canal K-POP na Select) */
     if (!g_chart || g_game.nxGameMode != 2) return;
     g_misSpec = (uint8_t*)calloc((size_t)g_chart->rowCount * 10, 1);
     if (!g_misSpec) return;
