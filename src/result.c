@@ -194,7 +194,10 @@ static GameState resNextState(void) {
         bool ok = false;
         for (int p = 0; p < 2 && !ok; p++) {
             if (!(g_game.activePlayerMask & (1 << p))) continue;
-            ok = g_stageRatio[p][0] >= 0.95f && g_stageRatio[p][1] >= 0.95f &&
+            /* era: ok = g_stageRatio[p][0] >= 0.95f && g_stageRatio[p][1] >= 0.95f && g_stageRatio[p][2] >= 0.95f;
+             * ARCADE STATION = 2 musicas + bonus (loading.c): a 2a musica ja e o FINAL (indice 2) e o indice 1 nunca e
+             * gravado (fica 0), entao o bonus nao era concedido. Vale a 1a e o Final com A ou S (razao >= 0.95). */
+            ok = g_stageRatio[p][0] >= 0.95f && (g_game.nxGameMode == 0 || g_stageRatio[p][1] >= 0.95f) &&
                  g_stageRatio[p][2] >= 0.95f;
         }
         g_game.bonusStage = ok;
