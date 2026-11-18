@@ -13,11 +13,15 @@ extern bool Window_ProcessMessages(void);
 /* Diagnóstico de inicialização lenta: ms desde a CRIAÇÃO do processo (inclui o carregador do Windows e o antivírus,
  * que acontecem antes do main). Só escreve no pumpy.log. */
 static void startTick(const char* what) {
+#ifdef _WIN32   /* GetProcessTimes/FILETIME só existem no Windows; Linux e macOS: sem o registro */
     FILETIME c, e, k, u, now;
     if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return;
     GetSystemTimeAsFileTime(&now);
     ULARGE_INTEGER a, b; a.LowPart = c.dwLowDateTime; a.HighPart = c.dwHighDateTime; b.LowPart = now.dwLowDateTime; b.HighPart = now.dwHighDateTime;
     Log_Print("START: +%llu ms desde a criacao do processo - %s\n", (unsigned long long)((b.QuadPart - a.QuadPart) / 10000ull), what);
+#else
+    (void)what;
+#endif
 }
 
 static void InitSystems(void) {
