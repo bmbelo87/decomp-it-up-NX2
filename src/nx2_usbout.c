@@ -49,6 +49,19 @@ static int      s_sndMil = -1;
 
 /* ---- acúmulo da sessão (dancegrade.cpp) ---------------------------------------------------------- */
 
+/* Stage Break no ARCADE/SPECIAL: o kcal e o VO2 do tempo jogado entram na sessao (e vao ao perfil no USB_OUTPUT), sem mileage nem
+ * registro de ranking (o estagio nao foi concluido). Pedido do usuario; o nx2src nao conta o estagio que quebrou. */
+void Nx2Sess_AddFitness(int slot)
+{
+    if (slot < 0 || slot >= NX2_MAX_STAGE) return;
+    for (int p = 0; p < 2; p++) {
+        if (!(g_game.activePlayerMask & (1 << p))) continue;
+        Nx2Sess_Start(p);
+        g_nx2Sess[p].kcal += (int)g_nxKcal[p][slot];
+        g_nx2Sess[p].vo2  += (int)g_nxVo2[p][slot];
+    }
+}
+
 void Nx2Sess_StageDone(int st, const float ratio[2], const int grade[2])
 {
     if (st < 0 || st >= NX2_MAX_STAGE) return;
@@ -279,7 +292,11 @@ static void saveIfReady(int p)
     if (!(s_active & (1 << p)) || !s_resFin[p] || !g_nx2HasProfile[p] || !Nx2Profile_CheckUsb(p)) return;
     if (s_saved[p]) return;
     int r = Nx2Profile_Save(p);
-    if (g_game.nxGameMode == 0 || g_game.nxGameMode == 1)      /* Arcade ou Special: SaveRank; o resultado dele é o que vale */
+    /* Arcade ou Special: SaveRank. So com estagio registrado (fPlayTime > 0): no Stage Break do 1o estagio nao ha nenhum e o registro
+     * sairia zerado no anel do nx2rank.bin. */
+    bool temEstagio = false;
+    for (int k = 0; k < NX2_MAX_STAGE; k++) if (g_nx2StageInfo[p][k].fPlayTime > 0.0f) temEstagio = true;
+    if ((g_game.nxGameMode == 0 || g_game.nxGameMode == 1) && temEstagio)
         r = Nx2Profile_SaveRank(p, g_nx2StageInfo[p]);
     s_saved[p] = (r == NX2_USB_OK);
     Log_Print("USBOUT: P%d salvo, resultado %d\n", p + 1, r);

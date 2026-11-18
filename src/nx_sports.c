@@ -87,13 +87,17 @@ GameState NxSports_Route(GameState ns, bool fromStageBreak, int stage) {
     if (!g_hexSongIds || g_game.nxGameMode == 2) return ns;
     if (ns != STATE_NAMEINPUT && ns != STATE_GAMEOVER_ENTER) return ns;
     if (g_game.svcGameMode == 1) return ns;            /* EVENT: [0x9e3dbce] == 1 */
-    if (fromStageBreak && stage <= 0) return ns;       /* 0x806005a */
+    /* era: if (fromStageBreak && stage <= 0) return ns;       (0x806005a; nx2src flowcontrol.cpp:212: m_CurrentStage == 0 -> GameOver)
+     * Pedido do usuario: no ARCADE/SPECIAL (nxGameMode <= 1) o Stage Break do 1o estagio tambem passa pelas metricas de gasto calorico
+     * (SPORTS, com os estagios zerados) e depois pelo USB_OUTPUT. Nos outros modos segue o original. */
+    if (fromStageBreak && stage <= 0 && g_game.nxGameMode > 1) return ns;
     s_next = ns;
     s_stages = stage < 0 ? 0 : (stage > 3 ? 3 : stage);
     /* o estágio do STAGE BREAK não passou pela nota: no original continua com o
      * zero do início do crédito (0x8070c92), assim como os seguintes */
     if (fromStageBreak)
-        for (int p = 0; p < 2; p++) for (int k = s_stages; k < 4; k++) g_nxKcal[p][k] = g_nxVo2[p][k] = 0.0f;
+        /* era: k = s_stages. No ARCADE/SPECIAL o estagio que quebrou guarda kcal/VO2 do tempo jogado (gameplay.c, antes do STAGE BREAK) */
+        for (int p = 0; p < 2; p++) for (int k = s_stages + (g_game.nxGameMode <= 1 ? 1 : 0); k < 4; k++) g_nxKcal[p][k] = g_nxVo2[p][k] = 0.0f;
     return STATE_NX_SPORTS;
 }
 
