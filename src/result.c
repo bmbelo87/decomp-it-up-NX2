@@ -125,7 +125,11 @@ static int calcGrade(int perfect, int great, int good, int bad, int miss, int ma
 static float g_stageRatio[2][4];
 static bool  s_cheatStage;   /* F12 (clear cheat): este estágio vale razão 1.0 também na progressão */
 
+float Gameplay_ScoreJudge(int p);   /* gameplay.c */
 static float resRatio(int p) {
+    /* NX2: a nota de DanceGrade/WorldGrade e o m_ScoreJudge (nx2src dancegrade.cpp:269, worldgrade.cpp:439), o mesmo do F6.
+     * era (Exceed): score / (1500 * N - 3000 - 250 * K), abaixo. Dava A onde o F6 mostrava B (Swan 2, Rank==B). */
+    if (g_hexSongIds) return Gameplay_ScoreJudge(p);
     unsigned miss = g_game.stats.missCount[p];
     unsigned n = g_game.stats.perfectCount[p] + g_game.stats.greatCount[p] +
                  g_game.stats.goodCount[p] + g_game.stats.badCount[p] + miss;

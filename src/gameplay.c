@@ -6506,3 +6506,21 @@ void Combo_DrawDigit(int digit)
 }
 
 //force
+
+/* m_ScoreJudge do NX2 (nx2src playengine.cpp:3398..3417, CPlayer::JudgeStep_PostProcess): a nota de DanceGrade e de WorldGrade
+ * (dancegrade.cpp:269, worldgrade.cpp:439) e a mesma que o F6 mostra: (sum(julgamentos * {1.2, 0.9, 0.6, -0.45, -0.9})
+ * - 0.2 * longs + 0.05 * combo maximo) / total de notas, ou 1.0 sem notas. */
+float Gameplay_ScoreJudge(int p)
+{
+    static const float k_w[5] = { 1.2f, 0.9f, 0.6f, -0.45f, -0.9f };
+    const GameplayStats* gs = &g_game.stats;
+    int tj[5] = { gs->perfectCount[p], gs->greatCount[p], gs->goodCount[p], gs->badCount[p], gs->missCount[p] };
+    int totNote = g_nxBankTotal[p][0] + g_nxBankTotal[p][1] + g_nxBankTotal[p][2];
+    int maxComboT = 0;
+    for (int b = 0; b < 3; b++) if (g_nxBankMaxCombo[p][b] > maxComboT) maxComboT = g_nxBankMaxCombo[p][b];
+    if (!totNote) return 1.0f;
+    float sj = 0.0f;
+    for (int a = 0; a < 5; a++) sj += (float)tj[a] * k_w[a];
+    sj += (float)g_nxTotalLong[p] * (-0.2f) + (float)maxComboT * 0.05f;
+    return sj / (float)totNote;
+}
