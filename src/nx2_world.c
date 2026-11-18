@@ -1298,6 +1298,7 @@ static void briefingLaunch(void)
         if (ch == 'p') { appear = true; continue; }
         if (ch == 'z') { snake = true; continue; }
         if (ch == 'h') { hard = true; continue; }
+        if (ch == '*') { g_nxMods.cosmos = 1; continue; }      /* GAMEMODE_COSMOS (CmdParamTable[23], playengine.cpp:1256): a missao usa o STAR FIELD (Hidden Parts) */
         if (ch == 'b') { g_nxMods.multiBank = 1; continue; }   /* GAMEMODE_MULTIBANK (CmdParamTable[13]); era ignorado */
         const char* f = strchr(k_cmdParam, ch);
         if (f && *f && (f - k_cmdParam) < 13) g_nxMods.flags |= k_flag[f - k_cmdParam];

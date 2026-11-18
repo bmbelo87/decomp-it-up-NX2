@@ -2,6 +2,7 @@
 #include "vsl.h"
 #include "bga.h"
 #include "movie.h"
+#include "testbga.h"
 
 #ifndef GL_BGR_EXT
 #define GL_BGR_EXT 0x80E0  /* dump de debug; alguns gl.h (Linux) so definem GL_BGR */
@@ -3036,10 +3037,18 @@ static void autoplayLog(const char* origem, bool ligado)
               g_songTime, (unsigned)g_game.activePlayerMask);
 }
 
+/* STAR FIELD (testbga.c do nx2src): missoes com "*" no COMMAND (GAMEMODE_COSMOS), ex.: "* Hidden Parts", no lugar do BGA */
+static bool s_starBGA;
+bool Gameplay_StarBGA(void) { return s_starBGA; }
+
 void Gameplay_Start(int songId)
 {
     g_stageBreakFreezeTimer = -1.0f;
     s_apSongId = songId;
+    /* nx2src playengine.cpp:1256: GAMEMODE_COSMOS ("*" no COMMAND da missao) -> bStar -> BGT_STAR (DrawStar). era: detectava pelo nome
+     * "Hidden Parts" (hipotese errada) */
+    s_starBGA = (g_game.nxGameMode == 2 && g_nxMods.cosmos);
+    if (s_starBGA) InitS();
     /* era: if (getenv("PUMPY_AUTOPLAY")) for (...) g_autoPanel[a_] = true;   (teste, sem log) */
     {
         /* A demo liga g_autoPanel[] na carga do chart e nada desligava: a primeira música

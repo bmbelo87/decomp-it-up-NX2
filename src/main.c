@@ -1052,7 +1052,7 @@ void Game_Render(void) {
         glColor4f(1, 1, 1, 1);
     }
 
-    if ((g_game.cmdTestBGA[0] || g_game.cmdTestBGA[1]) &&
+    if ((g_game.cmdTestBGA[0] || g_game.cmdTestBGA[1] || Gameplay_StarBGA()) &&
                (g_game.state == STATE_GAMEPLAY || g_game.state == STATE_GAMEPLAY_BEGIN)) {
         DrawStar(); /* Extra do port: BGA Off (TestBGA) substitui o BGA/VSL da música */
     } else if (g_game.isVSL && g_vsl.active) {
@@ -1134,7 +1134,7 @@ void Game_Render(void) {
         NxUsbOut_Render();
         break;
     case STATE_GAMEPLAY:
-        if (Movie_IsOpen() && !g_game.cmdTestBGA[0] && !g_game.cmdTestBGA[1])
+        if (Movie_IsOpen() && !g_game.cmdTestBGA[0] && !g_game.cmdTestBGA[1] && !Gameplay_StarBGA())
             Movie_Render();     /* fundo no lugar do .DAT; TestBGA (extra do port) substitui */
         Gameplay_Render();
         break;

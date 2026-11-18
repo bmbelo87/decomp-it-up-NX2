@@ -122,8 +122,10 @@ void Loading_BeginGameplay(void) {
      * têm vídeo próprio com o dançarino na plataforma. Só sem vídeo cai no
      * BGA/%s.DAT (0x806a65d..0x806a6e4). Sem nenhum, BGA/001.MOV (0x806b2ca). */
     bool useDat = false, movLoop = false;
-    bool useMov = Song_FindFile(g_loadingSongId, "%s/BGA/%s.MOV", false, movPath, sizeof(movPath));
-    if (!useMov) {
+    /* nx2src playengine.cpp:490: com bStar (GAMEMODE_COSMOS, "*" no COMMAND da missao) o BGA/MOV da musica nem e carregado: STAR FIELD */
+    bool cosmos = (g_game.nxGameMode == 2 && g_nxMods.cosmos);
+    bool useMov = !cosmos && Song_FindFile(g_loadingSongId, "%s/BGA/%s.MOV", false, movPath, sizeof(movPath));   /* era: sem o !cosmos */
+    if (!useMov && !cosmos) {   /* era: if (!useMov) */
         useDat = Song_FindFile(g_loadingSongId, "%s/BGA/%s.DAT", false, bgaPath, sizeof(bgaPath));
         if (useDat) {
             Log_Print("Loading: loading BGA '%s'\n", bgaPath);

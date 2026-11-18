@@ -258,6 +258,7 @@ extern int g_nxDiffIdx[2];      /* dificuldade por jogador (0 N, 1 H, 2 C, 3 D, 
 void NxFont_Draw(float x, float y, const char* s);   /* nx_font.c: fonte do SETUP (CP949) */
 bool Gameplay_IsFrozen(void);  /* gameplay.c: stage break, tela parada */
 int  Result_StageSlot(void);     /* result.c: linha 0..2 (1st, 2nd, bonus) das telas SPORTS/sessao/IR */
+bool Gameplay_StarBGA(void);   /* gameplay.c: missao Hidden Parts usa o starfield (testbga.c) */
 GameState NxSports_Route(GameState ns, bool fromStageBreak, int stage);
 void Nx2Select_Enter(void);        /* nx2_select.c — CSelect do NX2 (Arcade Station / Special Zone) */
 void Nx2Select_Update(float dt);
@@ -307,6 +308,7 @@ void NxWorld_Render(void);
 typedef struct { unsigned flags; int units; int skin; int icons[4]; int nIcons; int skins[3]; int nSkins;
                  int multiBank;   /* comando 'b' = GAMEMODE_MULTIBANK (SEPERATE 1 da missão). Sem ele o original carrega o chart com
                                    * singleBank (playengine.cpp:1341, step.cpp:932: Id_Bank &= 0xFC): tudo no banco 0, um julgamento por linha */
+                 int cosmos;      /* comando '*' = GAMEMODE_COSMOS (CmdParamTable[23]): playengine.cpp:1256 bStar = true -> STAR FIELD (testbga) no lugar do BGA */
                } NxMods;
 extern NxMods g_nxMods;
 bool Select_StartMission(int id, int diff, int level, unsigned joined);
