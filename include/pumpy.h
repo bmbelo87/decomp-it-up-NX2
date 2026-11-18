@@ -887,7 +887,7 @@ typedef enum {
     SND_RANK_F,
     SND_10_2,   /* 10-2.WAV: som do auto-scroll DL/DR hold */
     SND_7_1,    /* 7-1.WAV:  som do Stage Break (antes do Game Over) */
-    SND_COIN_PARTIAL, /* 01-1.WAV:  moeda inserida sem fechar crédito */
+    SND_COIN_PARTIAL, /* COIN1.WAV (era 01-1.WAV):  moeda inserida sem fechar crédito */
     SND_COIN_CREDIT,  /* COIN2.WAV: crédito completo */
     SND_10_1,   /* 10-1.WAV: bip do TIME no SongSelect, a cada segundo a partir de 10 */
     SND_CHGMOD,     /* Exceed CHGMOD.WAV    [0xA6D300]: troca de canal / cancela o painel */
