@@ -12,7 +12,7 @@
 !/third_party
 !/.github
 !/packaging
-!/WAVE
+#!/WAVE   (era: WAVE entrava no repositório; agora só local)
 
 /build
 src/*_REV01.c
