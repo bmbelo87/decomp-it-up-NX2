@@ -113,6 +113,19 @@ static uint32_t optChecksum(const Nx2Option* o)
     return nx2Adler((const uint8_t*)&o->_ident, (size_t)((const uint8_t*)&o->_chksum - (const uint8_t*)&o->_ident));
 }
 
+/* Total do WORLD MAX: o piu RECONTA a cada missao concluida = numero de entradas de bmWMClear (999) diferentes de zero
+ * (0x80b0381..0x80b03bd). Versoes anteriores deste port somavam 1 a cada conclusao, mesmo repetida, e inflaram o m_iWorldMaxCnt de
+ * perfis que repetiram missoes. Ao carregar, so corrige PARA BAIXO (guardado > recontado): nunca aumenta um perfil. */
+static void wmFixCount(Nx2Stat* st, const char* who)
+{
+    int n = 0;
+    for (int i = 0; i < 999 && i < NX2_MISSION_MAX; i++) if (st->bmWMClear[i]) n++;
+    if (st->m_iWorldMaxCnt > n) {
+        Log_Print("NX2SAVE: %s: m_iWorldMaxCnt %d > missoes distintas concluidas %d -> corrigido para %d\n", who, st->m_iWorldMaxCnt, n, n);
+        st->m_iWorldMaxCnt = n;
+    }
+}
+
 bool Nx2Option_Load(void)
 {
     char path[MAX_PATH];
@@ -131,6 +144,7 @@ bool Nx2Option_Load(void)
         Log_Print("NX2SAVE: '%s' com checksum inválido\n", path);
         memset(&g_nx2Opt, 0, sizeof(g_nx2Opt)); nx2KeepBad(path); return false;
     }
+    wmFixCount(&g_nx2Opt.m_Stat, "perfil local (PIUNX2.INI)");
     return true;
 }
 
@@ -289,6 +303,8 @@ int Nx2Profile_Load(int player)
     }
     if (!okRank) { Log_Print("NX2SAVE: P%d nx2rank.bin ausente ou invalido ('%s')\n", player + 1, path); free(st); free(rk); return NX2_USB_BADDATA; }
 
+    { char who[32]; snprintf(who, sizeof(who), "P%d (nx2save.bin)", player + 1); wmFixCount(st, who); }
+    if (rev.m_iWorldMaxCnt > st->m_iWorldMaxCnt) rev.m_iWorldMaxCnt = st->m_iWorldMaxCnt;   /* o Review e copia do Stat (usbmanager.cpp:234) */
     s_review[player] = rev;
     g_nx2Prof[player] = *st;
     g_nx2ProfRank[player] = *rk;

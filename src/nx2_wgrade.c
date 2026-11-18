@@ -387,6 +387,10 @@ void Nx2WG_Enter(int player, int grade)
     Nx2Stat* ps = Nx2_Stat(player);
     int tracknum = 0;
     if (m) sscanf(&m->step[2], "%3d", &tracknum);
+    /* piu 0x80b0381..0x80b03bd: ao concluir, o total do WORLD MAX e RECONTADO = numero de missoes com bmWMClear != 0 (999 entradas);
+     * repetir uma missao ja concluida nao muda o total. O nx2src deixou isso comentado e somava 1 por conclusao (+0,3% a cada
+     * repeticao). Aqui: so conta se a missao ainda nao tinha bmWMClear antes desta conclusao. */
+    bool firstClear = (m && tracknum >= 0 && tracknum < NX2_MISSION_MAX) ? (ps->bmWMClear[tracknum] == 0) : true;
     for (int a = 0; a < 4; a++) {
         bool chk = calcExpr(player, rank, cc[a]) != 0;
         Log_Print("NX2WGRADE: condicao %d \"%s\" -> %d\n", a, cc[a], chk ? 1 : 0);
@@ -398,7 +402,8 @@ void Nx2WG_Enter(int player, int grade)
             /* if (m && tracknum >= 0 && tracknum < NX2_MISSION_MAX) ps->bmWMClear[tracknum] |= (char)m->conditions[a].direction; */
         }
     }
-    if (s_clear) g_nx2Sess[player].curWM++;                /* m_iCurWMClearCnt */
+    /* era: if (s_clear) g_nx2Sess[player].curWM++;   (a cada conclusao, mesmo repetida) */
+    if (s_clear && firstClear) g_nx2Sess[player].curWM++;   /* m_iCurWMClearCnt: so missao concluida pela 1a vez */
 
     /* mileage: D ou melhor; a loteria sorteia 0,0..2,5 (x o mileage da missão + nível / 3) */
     if (m && rank >= 1) {
