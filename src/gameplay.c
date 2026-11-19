@@ -710,6 +710,10 @@ static void nxDivSpecialHit(int p, int id, int hitRow)
         if (chosen < 0 || chosen == g_nxDivCur[i]) continue;
         uint32_t s = g_chart->divPages[i].rowStart, n = g_chart->divPages[i].rowCount;
         if (s + n > g_chart->rowCount) continue;
+        { uint32_t nd = 0, fd = 0xffffffffu;
+          for (uint32_t k = 0; k < n; k++)
+              if (memcmp(&g_chart->rows[s + k].half1, &g_chart->divPages[i].branchRows[chosen][k].half1, 2 * sizeof(g_chart->rows[0].half1))) { if (fd == 0xffffffffu) fd = s + k; nd++; }
+          Log_Print("DIV(NX): troca secao %u -> ramo %d: %u linhas diferentes, a primeira na linha %u (t=%.2fs), tempo atual %.2fs\n", s, chosen, nd, fd, fd == 0xffffffffu ? 0.0 : 0.0, g_songTime); }
         memcpy(&g_chart->rows[s], g_chart->divPages[i].branchRows[chosen], n * sizeof(StepRow));
         if (g_misSpec) {
             memset(&g_misSpec[s * 10], 0, (size_t)n * 10);
@@ -1769,6 +1773,14 @@ static int getPanelForButton(PadButton btn)
     }
 }
 
+/* .NX GHOST (Attr 0x73 tap / 0x74,0x76,0x77 long, sem bNeedCheck): a celula julgada fica 0 (step_nx.c nxCell) e o tipo vai em StepRow.noteGhost.
+ * So o DESENHO usa este getter: v = valor julgado; se 0 e a coluna tem ghost, devolve o tipo da ghost (NT_TAP/NT_HOLD_H/B/T). Nao vale no HD. */
+static uint8_t ghV(StepRow* r, int pn, bool hd, uint8_t v)
+{
+    if (v || hd || !g_chart || !g_chart->isNX10 || pn < 0 || pn >= 10) return v;
+    return r->noteGhost[pn];
+}
+
 static uint8_t getPanelValue(StepRow* row, int panel, int player)
 {
     StepHalf* h = (player == 0) ? &row->half1 : &row->half2;
@@ -2402,7 +2414,9 @@ static void judgeRows(int p)
             for (int pan = 0; pan < panCount; pan++) {
                 int col = dn ? pan : pan + (p ? 5 : 0);
                 uint8_t s = g_misSpec[ri * 10 + col];
-                if (s == 0x29 || s == 0x2a) {   /* Special G / W (Division): sem judge/score/item; soma m_dv e escolhe o ramo */
+                /* era: s == 0x29 || s == 0x2a (so G/W; A/B/C nunca eram pisados e m_dv[7..9] ficava 0). nx2src JudgeSpecial:
+                 * Id < eDivTypeMax - eZoneMax (= 5) -> m_dv[5 + Id]++ ; Id 0..4 = G, W, A, B, C (step.h:32..36) */
+                if (s >= 0x29 && s <= 0x2d) {   /* Special G / W / A / B / C (Division): sem judge/score/item; soma m_dv e escolhe o ramo */
                     if (!hitB[pan] && !(g_autoPanel[pan] && diff >= 0.0)) continue;
                     g_misSpec[ri * 10 + col] = 0;
                     noteExplode(p, pan, ri);
@@ -3846,7 +3860,11 @@ void Gameplay_Update(float dt)
             if (g_noteState[p][pan] == 1) { // EXPLODING
                 g_noteExplodeFrame[p][pan]++;
                 if (g_noteExplodeFrame[p][pan] >= 25) {
-                    if (g_holdRows[p][pan] >= 0) {
+                    /* era: if (g_holdRows[p][pan] >= 0) {
+                     * EF509 (log SPARK-RESTART): holds curtos (cabeca e cauda a 1/4 de batida, sem corpo) deixavam g_holdRows >= 0 com a cauda
+                     * ja consumida e sem botao apertado; processHolds nao encerra (o laco para na proxima nota) e o spark reiniciava para sempre
+                     * em seta nao pisada. Hold ativo de verdade = botao ainda apertado (ou autoplay). */
+                    if (g_holdRows[p][pan] >= 0 && holdPanelDown(p, pan)) {
                         /* Hold ainda ativo: reinicia animação sem esperar nova row */
                         g_noteExplodeFrame[p][pan] = 0;
                         g_glowTimer[p][pan] = 24;
@@ -4978,9 +4996,10 @@ void Gameplay_Render(void)
                         y1 = (yh > (float)(receptorY + rh2 / 2)) ? yh : (float)(receptorY + rh2 / 2);
                         */
                     } else if (g_hexSongIds && ri > 0 &&
+                               ghV(&g_chart->rows[ri - 1], panel, isHalfDouble,
                                (isHalfDouble ? getNoteHD(&g_chart->rows[ri - 1], panel)
                                : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[ri - 1], panel)
-                               : getPanelValue(&g_chart->rows[ri - 1], panel, p))) == 0) {
+                               : getPanelValue(&g_chart->rows[ri - 1], panel, p)))) == 0) {
                         /* Corpo sem cabeça (linha anterior já consumida) e sem hold
                          * capturado. X1Rus DrawStepLine, MIDDLE com NOTE(-1) == 0:
                          *   botão apertado e linha ainda não chegou (m_CurY > 0)
@@ -4998,9 +5017,10 @@ void Gameplay_Render(void)
                          * para eliminar o buraco visual entre head e body. */
                         int headRi = ri - 1;
                         if (headRi >= 0) {
-                            uint8_t hv = isHalfDouble ? getNoteHD(&g_chart->rows[headRi], panel)
+                            uint8_t hv = ghV(&g_chart->rows[headRi], panel, isHalfDouble,
+                                         isHalfDouble ? getNoteHD(&g_chart->rows[headRi], panel)
                                        : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[headRi], panel)
-                                       : getPanelValue(&g_chart->rows[headRi], panel, p));
+                                       : getPanelValue(&g_chart->rows[headRi], panel, p)));
                             if (hv == NT_HOLD_H) {
                                 float vhRi = (headRi < g_visualRowCount && g_visualRow) ? (float)g_visualRow[headRi] : (float)headRi;
                                 float headY = (float)(receptorY + rh2 / 2 + nxAccelDist(p, (float)((vhRi - visualScrollRow) * pPixelsPerRow)));
@@ -5073,9 +5093,9 @@ void Gameplay_Render(void)
          *           consumidos já foram apagados por clearPanel, então sem este
          *           bloco sobrava um buraco entre o receptor e a ponta. */
         if (g_hexSongIds && (g_fontArrowETC >= 0 || g_skinArrows) && !g_game.cmdNonStep[p]) {
-            #define SEL_PV(r, pn) (isHalfDouble ? getNoteHD(&g_chart->rows[r], pn) \
+            #define SEL_PV(r, pn) ghV(&g_chart->rows[r], pn, isHalfDouble, (isHalfDouble ? getNoteHD(&g_chart->rows[r], pn) \
                                : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[r], pn) \
-                               : getPanelValue(&g_chart->rows[r], pn, p)))
+                               : getPanelValue(&g_chart->rows[r], pn, p))))
             for (int panel = 0; panel < panelCount; panel++) {
                 int hr = g_holdRows[p][panel];
                 if (hr < 0) continue;
@@ -5141,7 +5161,7 @@ void Gameplay_Render(void)
                     panel = kPanelOrder[rio];
                     arrowIdx = panel;
                 }
-                uint8_t val = isHalfDouble ? getNoteHD(&g_chart->rows[ri], panel) : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[ri], panel) : getPanelValue(&g_chart->rows[ri], panel, p));
+                uint8_t val = ghV(&g_chart->rows[ri], panel, isHalfDouble, isHalfDouble ? getNoteHD(&g_chart->rows[ri], panel) : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[ri], panel) : getPanelValue(&g_chart->rows[ri], panel, p)));
                 if (val != NT_HOLD_T) continue;
                 if (g_game.cmdNonStep[p]) continue;
                 int idx = g_fontArrowETC + (isHalfDouble ? kHDTailTile[panel] : kTailTile[arrowIdx]);
@@ -5173,9 +5193,10 @@ void Gameplay_Render(void)
                 if (xmS != 0.0f) {
                     float headY = y;
                     for (int hr = ri - 1; hr >= 0; hr--) {
-                        uint8_t hv = isHalfDouble ? getNoteHD(&g_chart->rows[hr], panel)
+                        uint8_t hv = ghV(&g_chart->rows[hr], panel, isHalfDouble,
+                                     isHalfDouble ? getNoteHD(&g_chart->rows[hr], panel)
                                    : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[hr], panel)
-                                   : getPanelValue(&g_chart->rows[hr], panel, p));
+                                   : getPanelValue(&g_chart->rows[hr], panel, p)));
                         if (hv == NT_HOLD_H) {
                             float vh = (hr < g_visualRowCount && g_visualRow) ? (float)g_visualRow[hr] : (float)hr;
                             headY = (float)(receptorY + rh2 / 2 + nxAccelDist(p, (float)((vh - visualScrollRow) * pPixelsPerRow)));
@@ -5210,7 +5231,8 @@ void Gameplay_Render(void)
                     panel = kPanelOrder[rio];
                     arrowIdx = panel;
                 }
-                uint8_t val = isHalfDouble ? getNoteHD(&g_chart->rows[ri], panel) : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[ri], panel) : getPanelValue(&g_chart->rows[ri], panel, p));
+                /* .NX GHOST (tap 0x73, long 0x74/0x76/0x77): desenhada como nota comum, mas fora do julgamento (step_nx.c nxCell/noteGhost; ghV) */
+                uint8_t val = ghV(&g_chart->rows[ri], panel, isHalfDouble, isHalfDouble ? getNoteHD(&g_chart->rows[ri], panel) : (isDoubleOrNightmare ? getDNPanelValue(&g_chart->rows[ri], panel) : getPanelValue(&g_chart->rows[ri], panel, p)));
                 if (!val && g_divSpec[p] && !isHalfDouble && !isDoubleOrNightmare && panel < 5) {
                     uint8_t sv = g_divSpec[p][ri * 5 + panel];
                     if (sv == NT_DIV_W || sv == NT_DIV_G) val = sv;   /* A (4) nao desenha */

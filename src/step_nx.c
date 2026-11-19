@@ -50,6 +50,20 @@ static float rdf(const uint8_t* b, size_t len, size_t o, bool* ok)
  * Invisible/Hidden (0x83, 0xC3: julgada e sem desenho) vira 0x0e. */
 static bool s_nxMission;
 
+/* tipo da nota GHOST (NT_TAP / NT_HOLD_H / NT_HOLD_B / NT_HOLD_T) ou 0 se a celula nao e ghost. Ghost = Attr & 7 >= 3, sem bNeedCheck (0x80)
+ * e com bit de visibilidade (0x30). O tap ghost das missoes (s_nxMission) e tratado em nxCell como 0x0d */
+static uint8_t nxGhost(uint16_t v)
+{
+    if ((v & 0x80) || !(v & 0x30)) return 0;
+    switch (v & 7) {
+    case 3: return s_nxMission ? 0 : NT_TAP;
+    case 4: return NT_HOLD_H;
+    case 6: return NT_HOLD_B;
+    case 7: return NT_HOLD_T;
+    default: return 0;
+    }
+}
+
 static uint8_t nxCell(uint16_t v)
 {
     /* Item (Attr & 7 == 1, com bNeedCheck): o byte alto e o Id = tipo*4 + 3 (banco de julgamento 3). tipo 0..20 indexa k_item de
@@ -75,6 +89,10 @@ static uint8_t nxCell(uint16_t v)
         if (!chk) return vis ? 0x0d : 0;
         if (!vis) return 0x0e;
     }
+    /* GHOST (nota visivel sem bNeedCheck = nao julgada; nx2src step.h Attr & JudgeMiss/bNeedCheck): tap 0x73 fora das missoes (nas missoes ja
+     * vira 0x0d acima) e long 0x74/0x76/0x77 em qualquer chart (EF515, E59). Era: caia no switch e virava nota julgada, dando MISS.
+     * O desenho vem de StepRow.noteGhost (nxFillRow) */
+    if (nxGhost(v)) return 0;
     switch (v & 0xF) {
     case 3: return NT_TAP;
     case 4: return NT_HOLD_H;
@@ -102,6 +120,7 @@ static void nxFillRow(StepRow* r, const uint16_t* c, int cols)
         /* nota escondida: bNeedCheck + bNoMiss e nenhum bit de visibilidade (nx2src step.h; JudgeLine: bHidden = nomiss && !visible). Os taps hidden
          * das missoes ja viram o codigo 0x0e (nxCell); aqui entram os longs hidden (C4/C6/C7) e os taps hidden das musicas normais */
         if ((c[i] & 0x80) && (c[i] & 0x40) && !(c[i] & 0x30) && (c[i] & 7) >= 3 && !(s_nxMission && (c[i] & 7) == 3)) r->noteHid[d] = 1;
+        r->noteGhost[d] = nxGhost(c[i]);   /* GHOST: ver nxGhost/nxCell */
         if (s_nxMission && (c[i] & 7) == 3) { int vv = (c[i] >> 4) & 3; r->noteVis[d] = (vv == 1 || vv == 2) ? (uint8_t)vv : 0; }   /* 0x63 = bDrawBegin = Vanish */
     }
     r->half1.dl = v[0]; r->half1.ul = v[1]; r->half1.cn = v[2]; r->half1.ur = v[3]; r->half1.dr = v[4];
@@ -109,9 +128,51 @@ static void nxFillRow(StepRow* r, const uint16_t* c, int cols)
     else { r->half2.dl = v[5]; r->half2.ul = v[6]; r->half2.cn = v[7]; r->half2.ur = v[8]; r->half2.dr = v[9]; }
 }
 
+/* Preenche dst[0..nDst) com as nSrc linhas do bloco bo. Ramos de uma mesma secao cobrem o MESMO intervalo de tempo (msStart e duracao
+ * iguais) mas podem ter resolucao diferente (EF509: ramo 0 = split 4 x 32 linhas, ramo 1 = split 128 x 1024). Entao o ramo mais
+ * grosso e reamostrado para a grade mais fina: a linha l vai para l * (nDst / nSrc) e o corpo de hold (Long Cont) e repetido nas
+ * linhas intermediarias. Sem multiplo exato (ex.: 177 x 179 no fim do chart) as linhas entram 1:1 e a sobra fica vazia. */
+static void nxFillBranch(const uint8_t* b, size_t len, uint32_t bo, uint32_t cols, uint32_t nSrc, uint32_t nDst, StepRow* dst, bool* ok, int* notes)
+{
+    uint32_t scale = (nSrc && nDst > nSrc && nDst % nSrc == 0) ? nDst / nSrc : 1;
+    for (uint32_t l = 0; l < nSrc; l++) {
+        uint32_t ro = rd32(b, len, bo + 0x20 + 4 * l, ok);
+        if (!*ok) break;
+        if (ro == 0 || ro + 2u * cols > len) continue;
+        uint32_t d = l * scale;
+        if (d >= nDst) break;
+        uint16_t c[10];
+        memcpy(c, b + ro, 2 * cols);
+        nxFillRow(&dst[d], c, (int)cols);
+        if (notes) for (uint32_t i = 0; i < cols; i++) { uint8_t t = nxCell(c[i]); if (t == NT_TAP || t == NT_HOLD_H) (*notes)++; }   /* era: c[i] & 0xF == 3 ou 4; as falsas (0x0d) e escondidas (0x0e) nao entram */
+        if (scale > 1) {
+            uint16_t t2[10] = { 0 };
+            bool any = false;
+            for (uint32_t i = 0; i < cols; i++) if (nxCell(c[i]) == NT_HOLD_B) { t2[i] = c[i]; any = true; }
+            if (any) for (uint32_t j = 1; j < scale && d + j < nDst; j++) nxFillRow(&dst[d + j], t2, (int)cols);
+        }
+    }
+}
+
+/* Tamanho (em linhas) da secao = o do MAIOR ramo (so nas missoes, que e onde ha ramos); *boEff = bloco que dita bpm/split/delay
+ * (o do maior ramo; com tamanhos iguais continua sendo o bloco 0, como antes). */
+static uint32_t nxSecEff(const uint8_t* b, size_t len, uint32_t so, uint32_t* boEff, bool* ok)
+{
+    uint32_t M = rd32(b, len, so, ok), bo0 = rd32(b, len, so + 4, ok);
+    uint32_t nBest = rd32(b, len, bo0 + 0x1C, ok);
+    *boEff = bo0;
+    if (!s_nxMission || M < 2) return nBest;
+    for (uint32_t k = 1; k < M && k < STEP_MAX_BLOCK_X && *ok; k++) {
+        uint32_t bo = rd32(b, len, so + 4 + 4 * k, ok), n = rd32(b, len, bo + 0x1C, ok);
+        if (*ok && n > nBest) { nBest = n; *boEff = bo; }
+    }
+    return nBest;
+}
+
 /* Secao com M > 1 blocos = DIVISION (nx2src step.h Block::nDiv, CStep::SetDivision). Cada bloco e um ramo; DivInfo (bloco+0x14)
  * = int Min[10] + int Max[10] por tipo (eStepG = 5, eStepW = 6, ...). So os blocos COM DivInfo concorrem (JudgeSpecial). Os ramos
- * devem ter o mesmo numero de linhas (EF023: 4 x 536); senao a pagina e ignorada. */
+ * podem ter numero de linhas diferente (EF509); todos sao levados para n = linhas da secao (nxFillBranch).
+ * era: exigia o mesmo numero de linhas em todos os ramos (EF023: 4 x 536) e descartava a pagina em silencio quando diferiam. */
 static void nxAddDivPage(const uint8_t* b, size_t len, uint32_t so, uint32_t M, uint32_t row0, uint32_t prev, uint32_t cols, uint32_t n, StepChart* ch)
 {
     bool ok = true;
@@ -121,17 +182,11 @@ static void nxAddDivPage(const uint8_t* b, size_t len, uint32_t so, uint32_t M, 
     memset(cond, 0, sizeof(cond));
     for (uint32_t k = 0; k < M && ok; k++) {
         uint32_t bo = rd32(b, len, so + 4 + 4 * k, &ok);
-        if (!ok || bo + 0x20 > len || rd32(b, len, bo + 0x1C, &ok) != n || !ok) { ok = false; break; }
+        uint32_t nk = ok ? rd32(b, len, bo + 0x1C, &ok) : 0;
+        if (!ok || bo + 0x20 > len) { ok = false; break; }
         br[k] = (StepRow*)calloc(n, sizeof(StepRow));
         if (!br[k]) { ok = false; break; }
-        for (uint32_t l = 0; l < n; l++) {
-            uint32_t ro = rd32(b, len, bo + 0x20 + 4 * l, &ok);
-            if (!ok) break;
-            if (ro == 0 || ro + 2u * cols > len) continue;
-            uint16_t c[10];
-            memcpy(c, b + ro, 2 * cols);
-            nxFillRow(&br[k][l], c, (int)cols);
-        }
+        nxFillBranch(b, len, bo, cols, nk, n, br[k], &ok, NULL);
         uint32_t di = rd32(b, len, bo + 0x14, &ok);
         if (ok && di && di + 80 <= len) {
             for (int q = 0; q < 10; q++) {
@@ -161,8 +216,8 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
     /* 1a passada: total de linhas */
     uint64_t total = 0;
     for (uint32_t s = 0; s < nSec; s++) {
-        uint32_t so = rd32(b, len, 16 + 4 * s, &ok), bo = rd32(b, len, so + 4, &ok);
-        total += rd32(b, len, bo + 0x1C, &ok);
+        uint32_t so = rd32(b, len, 16 + 4 * s, &ok), bo = 0;
+        total += nxSecEff(b, len, so, &bo, &ok);   /* era: n do bloco 0 */
         if (!ok) return false;
     }
     if (total == 0 || total > 4000000) return false;
@@ -187,9 +242,9 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
     int notes = 0;
     for (uint32_t s = 0; s < nSec; s++) {
         ch->secRow[s] = row0;
-        uint32_t so = rd32(b, len, 16 + 4 * s, &ok), bo = rd32(b, len, so + 4, &ok);
+        uint32_t so = rd32(b, len, 16 + 4 * s, &ok), bo0 = rd32(b, len, so + 4, &ok), bo = bo0;
+        uint32_t n = nxSecEff(b, len, so, &bo, &ok);   /* bo = bloco que dita bpm/split/delay (maior ramo); n = linhas da secao */
         float bpm = rdf(b, len, bo + 4, &ok), delay = rdf(b, len, bo + 0xC, &ok), spd = rdf(b, len, bo + 0x10, &ok);
-        uint32_t n = rd32(b, len, bo + 0x1C, &ok);
         /* nx2src Step::Div: +0x18 char nBeatSplit, +0x19 pad, +0x1A char _beatsPerMeasure, +0x1B char bmFlags
          * (bSmooth = 1). Antes lia u16 em +0x18/+0x1A e o flag entrava em beatPerMeasure (D02: 260). */
         float bpl = rdf(b, len, bo + 8, &ok);
@@ -197,16 +252,9 @@ static bool nxParse(const uint8_t* b, size_t len, int sec, StepChart* ch)
         if (bo + 0x1C > len) ok = false;
         if (!ok) break;
         split = b[bo + 0x18]; meas = b[bo + 0x1A]; smooth = b[bo + 0x1B] & 1;
-        for (uint32_t k = 0; k < n; k++) {
-            uint32_t ro = rd32(b, len, bo + 0x20 + 4 * k, &ok);
-            if (!ok) break;
-            if (ro == 0) continue;
-            if (ro + 2u * cols > len) continue;
-            uint16_t c[10];
-            memcpy(c, b + ro, 2 * cols);
-            nxFillRow(&rows[row0 + k], c, (int)cols);
-            for (uint32_t i = 0; i < cols; i++) { uint8_t t = nxCell(c[i]); if (t == NT_TAP || t == NT_HOLD_H) notes++; }   /* era: c[i] & 0xF == 3 ou 4; as falsas (0x0d) e escondidas (0x0e) nao entram */
-        }
+        /* linhas do bloco 0 (ramo padrao), levadas a grade de n linhas da secao (identico ao antigo quando n == n do bloco 0) */
+        nxFillBranch(b, len, bo0, cols, rd32(b, len, bo0 + 0x1C, &ok), n, &rows[row0], &ok, &notes);
+        if (!ok) break;
         int32_t d = (int32_t)(delay + (delay >= 0 ? 0.5f : -0.5f));
         /* step.cpp:87..97 (CStep::Load): Speed < 0 -> sem vao de delay (Stop) e Speed = -Speed */
         uint8_t stop = (spd < 0.0f) ? 1 : 0;

@@ -66,6 +66,8 @@ typedef struct {
                               * (nx2src playengine.cpp:2725..2781: fade[(Attr & VisibilityMask) / bDrawEnd], enum {Hidden, Appear, Disappear, Visible}) */
     uint8_t  noteHid[10];    /* .NX: 1 = nota ESCONDIDA (Attr com bNeedCheck + bNoMiss e sem bits de visibilidade 0x30: julgada, nunca desenhada,
                               * perdida nao da MISS). Vale para taps e longs (E31/CR.NX: longs C4/C6/C7 de 128 splits). Missoes: taps hidden ja viram 0x0e */
+    uint8_t  noteGhost[10];  /* .NX: tipo da nota GHOST (NT_TAP/NT_HOLD_H/B/T; tap 0x73, long 0x74/0x76/0x77: visivel e SEM bNeedCheck). Desenhada como nota
+                              * comum, nao e julgada: sem acerto, sem MISS, sem total (a celula julgada fica 0; StepEdit mostra um G sobre a seta). E01, E59, EF515 */
     uint8_t  noteBank[10];   /* .NX: Id_Bank de CADA coluna (mesma ordem das colunas do arquivo; so notas, Attr & 7 >= 3).
                               * nx2src playengine.cpp:2756: skin da nota = Id_Bank / nJudgeBank (4) -> m_Skin[0..2] */
 } StepRow;
