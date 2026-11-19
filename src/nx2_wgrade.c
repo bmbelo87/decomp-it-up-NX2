@@ -197,7 +197,7 @@ static int condVar(char* tok)
     case 13: return m->hidden;
     case 14: return m->allHidden;
     case 15: return (int)s->maxCombo[s_cp];
-    case 16: return (int)s->missCombo[s_cp];
+    case 16: return g_nxMaxMissCombo[s_cp];   /* era: s->missCombo[s_cp] (corrente); mission.cpp:305 = Count[MissCombo][1] */
     case 17: return (int)s->score[s_cp];
     case 18: return m->item;
     case 19: return m->allItem;
@@ -532,7 +532,7 @@ void Nx2WG_Render(void)
             if (cnt >= WG_SCORE_START + WG_SCORE_INTERVAL * 5 * b)
                 scoreDraw3((230 - 22 * (7 - s_nd[5])) / 2 + xb, k_scoreY[5], sep ? g_nxBankMaxCombo[p][b] : (int)s->maxCombo[p], s_nd[5], cnt - (WG_SCORE_START + WG_SCORE_INTERVAL * 5), b);
             if (cnt >= WG_SCORE_START + WG_SCORE_INTERVAL * 6 * b)
-                scoreDraw3((235 - 22 * (7 - s_nd[6])) / 2 + xb, k_scoreY[6], sep ? g_nxBankMaxMissCombo[p][b] : (int)s->missCombo[p], s_nd[6], cnt - (WG_SCORE_START + WG_SCORE_INTERVAL * 5), b);
+                scoreDraw3((235 - 22 * (7 - s_nd[6])) / 2 + xb, k_scoreY[6], sep ? g_nxBankMaxMissCombo[p][b] : g_nxMaxMissCombo[p], s_nd[6], cnt - (WG_SCORE_START + WG_SCORE_INTERVAL * 5), b);
         }
         const NxMisStats* m = &g_nxMis[p];
         const int right[5] = { m->heart, m->potion, m->mine, m->velocity, m->item };

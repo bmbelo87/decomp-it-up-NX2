@@ -748,6 +748,26 @@ static void nxDivRandomInit(void)
     }
 }
 
+/* blink do NX (playengine.cpp:2047..2055), o mesmo da lifebar e do brilho do receptor (DrawBaseArrow(n, blink) = 02.spr com alfa blink):
+ *   x = (tempo - inicio do bloco) / (msPerLine * nBeatSplit) = BATIDAS do bpm do bloco (msPerLine * nBeatSplit = 60000 / bpm),
+ *   fora de 0 <= x < (linhas + beatSplit - 1) / beatSplit -> 0;  f = x - int(x);  blink = f <= 0.5 ? 1 - 2f : 0
+ * Independe do BeatSplit: ele so entra no limite do bloco. Usa o chart corrente (ctxUse do jogador antes). */
+static float nxBlinkNow(void)
+{
+    if (!g_chart || !g_songLoaded || g_chart->segmentCount <= 0) return 0.0f;
+    int cs = 0;
+    for (int s = (int)g_chart->segmentCount - 1; s >= 0; s--)
+        if (g_songTime >= getRowTime((int)g_chart->segments[s].rowStart)) { cs = s; break; }
+    double bpmS = (double)g_chart->segments[cs].bpm;
+    int bs = (int)g_chart->segments[cs].beatSplit;
+    if (bpmS <= 0.0 || bs <= 0) return 0.0f;
+    double x = (g_songTime - getRowTime((int)g_chart->segments[cs].rowStart)) * bpmS / 60.0;
+    int beats = ((int)g_chart->segments[cs].rowCount + bs - 1) / bs;
+    if (x < 0.0 || x >= (double)beats) return 0.0f;
+    float f = (float)(x - (double)(int)x);
+    return (f <= 0.5f) ? 1.0f - 2.0f * f : 0.0f;
+}
+
 static int getRowAtTime(double t)
 {
     if (!g_chart) return 0;
@@ -2075,6 +2095,7 @@ static double holdLeadSec(bool earlyFamily)
 /* NX2 m_Stat[bank]: o chart .NX marca cada nota com um banco (Id_Bank & 3); a linha toda é de um banco só */
 int g_nxBankJudge[2][3][5], g_nxBankTotal[2][3], g_nxBankMaxCombo[2][3], g_nxBankMaxMissCombo[2][3];
 static int g_nxBankCombo[2][3], g_nxBankMissCombo[2][3];
+int g_nxMaxMissCombo[2];   /* maximo do missCombo total (playengine.cpp:3375: pStatTotal->Count[eCountMissCombo][1]) */
 /* F6 (statistics): Score por banco (m_Stat[bank].Score, o total fica em g_game.stats.score) e
  * m_Stat[3].TotalLongNoteNum (linha só de long julgada sem MISS, playengine.cpp:3229) */
 static int g_nxBankScore[2][3], g_nxTotalLong[2];
@@ -2130,6 +2151,7 @@ static void applyRowJudgment(int p, JudgeType jt)
         g_game.stats.combo[p] = 0;
         g_game.stats.missCount[p]++;
         g_game.stats.missCombo[p]++;
+        if (g_game.stats.missCombo[p] > g_nxMaxMissCombo[p]) g_nxMaxMissCombo[p] = g_game.stats.missCombo[p];
         break;
     default: return;
     }
@@ -2231,6 +2253,12 @@ static void nxDvTick(int p)
 /* nota ESCONDIDA do .NX (StepRow.noteHid: bNeedCheck + bNoMiss sem bits de visibilidade): julgada, nunca desenhada, perdida nao da MISS */
 static bool hidNx(int ri, int panel)
 {
+    return g_chart && g_chart->isNX10 && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10 && g_chart->rows[ri].noteHid[panel] == 1;
+}
+/* nota sem desenho no .NX: escondida (noteHid 1) ou INVISIBLE (2: bNeedCheck sem bNoMiss; perder da MISS). Ex.: EF180/Ultra Combo, long final de 62 linhas a 3,6 ms:
+ * com o limite de 1 linha de long por quadro ele atrasava ~13 ms/quadro, saia da janela e virava uma rajada de MISS no fim */
+static bool noDrawNx(int ri, int panel)
+{
     return g_chart && g_chart->isNX10 && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10 && g_chart->rows[ri].noteHid[panel];
 }
 
@@ -2315,7 +2343,7 @@ static void judgeRows(int p)
             /* era: hitNow = true; */
             if (hitB[pan] && !holdHit && !autoHit) { hitNow = true; usedB[pan] = true; }
             if (ZJ_ISHOLD(v)) {
-                if (holdHit && v != NT_HOLD_T && !hidNx(ri, pan)) holdConsumed = true;   /* nx2src: cabeca/meio segurado consumido -> o quadro para (so a cauda libera) */
+                if (holdHit && v != NT_HOLD_T && !noDrawNx(ri, pan)) holdConsumed = true;   /* nx2src: cabeca/meio segurado consumido -> o quadro para (so a cauda libera) */
                 noteExplode(p, pan, ri);
                 ZJ_CLR(ri, pan);
                 g_zRowJ[p][ri] = (int8_t)JT_PERFECT;           /* [+0x1a] = 1 */
@@ -2375,11 +2403,12 @@ static void judgeRows(int p)
         double diff = g_songTime - getRowTime(ri);
         if (diff <= badL) break;
         if (g_zDone[p][ri]) continue;
-        bool missed = false;
+        bool missed = false, missedNonHid = false;
         for (int pan = 0; pan < panCount; pan++) {
             uint8_t v = ZJ_V(ri, pan);
             if (!v || (g_zHit[p][ri] & (1u << pan))) continue;
             missed = true;
+            if (!hidNx(ri, pan)) missedNonHid = true;
             g_zHit[p][ri] |= (uint16_t)(1u << pan);
             /* MISS em parte de long: só solta o hold (igual ao Zero). Apagar a nota
              * (ZJ_CLR) tirava a cabeça/corpo da linha e o long inteiro sumia; marcado
@@ -2394,10 +2423,21 @@ static void judgeRows(int p)
         bool hidNxRow = false;   /* linha so de notas escondidas do .NX (nao-missao): bHidden = nomiss && !visible (piu JudgeLine 0x8075fc0) */
         if (missed) {
             bool anyN = false, allH = true;
-            for (int pan = 0; pan < panCount; pan++) { if (ZJ_V(ri, pan)) { anyN = true; if (!hidNx(ri, pan)) allH = false; } }
+            /* nomiss = AND de bNoMiss das notas julgaveis: escondidas (noteHid 1) OU visiveis com bNoMiss (noteNoMiss, Bonus 0xF3 etc.) */
+            for (int pan = 0; pan < panCount; pan++) { if (ZJ_V(ri, pan)) { anyN = true; if (!hidNx(ri, pan) && !(g_chart->isNX10 && g_chart->rows[ri].noteNoMiss[pan])) allH = false; } }
             hidNxRow = anyN && allH;
         }
+        /* REVERTIDO (nx2src playengine.cpp:3163..3247 JudgeLine): nomiss = AND de bNoMiss de TODAS as notas julgaveis da linha
+         * (CheckMask != NoJudge); CONFERIDO no piu JudgeLine 0x8075fc0..0x8076260 (and [esp+0x1a], bNoMiss por nota; so pula (attr & 0xC8) == 0x40); linha mista (tap normal + escondida) tem nomiss = false e, ao passar da janela, JudgeLine(-1) da MISS.
+         * era (tentativa): if (missed && !missedNonHid && g_zRowJ[p][ri]) missed = false;   (linha valia o julgamento das pisadas) */
         if (missed) { if (!g_misHiddenRow(p, ri) && !hidNxRow) applyRowJudgment(p, JT_MISS); }   /* era: so !g_misHiddenRow */
+        /* linha nomiss VISIVEL (algum bDrawEnd, noteNoMiss == 2): piu JudgeLine 0x8075fc0 so faz TotalNoteNum++ (m_Stat[bank] e [3]), sem MISS/combo.
+         * Linha bHidden (nenhum bDrawEnd) nao conta nem no total. */
+        if (missed && hidNxRow && g_chart->isNX10) {
+            bool vis = false;
+            for (int pan = 0; pan < panCount; pan++) if (g_chart->rows[ri].noteNoMiss[pan] == 2) vis = true;
+            if (vis) { int b = g_nxMods.multiBank ? (s_rowBank & 3) : 0; if (b <= 2) g_nxBankTotal[p][b]++; }
+        }
         else if (g_zRowJ[p][ri]) {
             s_rowLong = !(g_zHit[p][ri] & 0x8000);
             applyRowJudgment(p, rowResult(p, ri));   /* era: (JudgeType)g_zRowJ[p][ri] */
@@ -3100,6 +3140,7 @@ static void processMisses(void)
             g_game.stats.combo[p] = 0;
             g_game.stats.missCount[p] += missCount;
             g_game.stats.missCombo[p] += missCount;
+            if (g_game.stats.missCombo[p] > g_nxMaxMissCombo[p]) g_nxMaxMissCombo[p] = g_game.stats.missCombo[p];
             g_judgeDisplayType[p] = JT_MISS;
             g_judgeDisplayTimer[p] = 0.6f;
             g_judgeFrame[p] = 25; g_judgeCnt[p] = 0;
@@ -3178,7 +3219,7 @@ void Gameplay_Start(int songId)
     memset(g_nxBankJudge, 0, sizeof(g_nxBankJudge)); memset(g_nxBankTotal, 0, sizeof(g_nxBankTotal));
     memset(g_nxBankMaxCombo, 0, sizeof(g_nxBankMaxCombo)); memset(g_nxBankMaxMissCombo, 0, sizeof(g_nxBankMaxMissCombo));
     memset(g_nxBankScore, 0, sizeof(g_nxBankScore)); memset(g_nxTotalLong, 0, sizeof(g_nxTotalLong));
-    memset(g_nxBankCombo, 0, sizeof(g_nxBankCombo)); memset(g_nxBankMissCombo, 0, sizeof(g_nxBankMissCombo));
+    memset(g_nxMaxMissCombo, 0, sizeof(g_nxMaxMissCombo)); memset(g_nxBankCombo, 0, sizeof(g_nxBankCombo)); memset(g_nxBankMissCombo, 0, sizeof(g_nxBankMissCombo));
     memset(s_scorePrev, 0, sizeof(s_scorePrev));
     g_game.stats.life[0]      = LIFE_INITIAL; /* source oficial: m_Gauge = 500 (era 224, ajuste visual) */
     g_game.stats.life[1]      = LIFE_INITIAL;
@@ -3533,7 +3574,7 @@ void Gameplay_Update(float dt)
                 g_game.stats.badCount[p]     = 4000;
                 g_game.stats.missCount[p]    = 50;
                 g_game.stats.maxCombo[p]     = 100;
-                g_game.stats.missCombo[p]    = 10;
+                g_game.stats.missCombo[p]    = 10; g_nxMaxMissCombo[p] = 10;
                 s_scorePrev[p][0] = 30099; s_scorePrev[p][1] = 4000; s_scorePrev[p][2] = 50;
             }
             g_gradeCheat = true;   /* result.c: razão 1.0 */
@@ -3864,7 +3905,24 @@ void Gameplay_Update(float dt)
                      * EF509 (log SPARK-RESTART): holds curtos (cabeca e cauda a 1/4 de batida, sem corpo) deixavam g_holdRows >= 0 com a cauda
                      * ja consumida e sem botao apertado; processHolds nao encerra (o laco para na proxima nota) e o spark reiniciava para sempre
                      * em seta nao pisada. Hold ativo de verdade = botao ainda apertado (ou autoplay). */
-                    if (g_holdRows[p][pan] >= 0 && holdPanelDown(p, pan)) {
+                    /* Ultra Combo (EF180): microlong de 1/128 com linhas vazias entre cabeca e cauda: a cauda podia ser consumida antes da
+                     * cabeca (o teste da parte anterior so olha a linha ri-1) e g_holdRows ficava >= 0 sem nada a frente; segurando a
+                     * seta, o spark reiniciava sem parar. No original (playengine.cpp:3224) o efeito so reinicia quando uma linha de long e
+                     * julgada (LongFade = 1 so se nt & bLong e nt != LongEnd), ou seja, so existe enquanto ha corpo/cauda pendente. */
+                    bool holdAhead = true;
+                    if (g_holdRows[p][pan] >= 0 && g_skinArrows && !isHDMode()) {
+                        if (g_ctxN > 1) ctxUse(p);
+                        holdAhead = false;
+                        for (int kr = g_holdRows[p][pan] + 1; kr < (int)g_chart->rowCount; kr++) {
+                            uint8_t kv = isDNMode() ? getDNPanelValue(&g_chart->rows[kr], pan) : getPanelValue(&g_chart->rows[kr], pan, p);
+                            if (kv == 0) continue;
+                            holdAhead = (kv == NT_HOLD_B || kv == NT_HOLD_T);
+                            break;
+                        }
+                        if (g_ctxN > 1) ctxUse(0);
+                        if (!holdAhead) g_holdRows[p][pan] = -1;
+                    }
+                    if (holdAhead && g_holdRows[p][pan] >= 0 && holdPanelDown(p, pan)) {
                         /* Hold ainda ativo: reinicia animação sem esperar nova row */
                         g_noteExplodeFrame[p][pan] = 0;
                         g_glowTimer[p][pan] = 24;
@@ -4483,6 +4541,18 @@ static void gpScroll(GpScroll* S, int receptorY, int scrollBottom)
     // Determine visible actual row range (uses actualScrollRow, which is in actual-row space)
     int startRow = (int)actualScrollRow - (int)(480 / pixelsPerRow) - 2;
     if (startRow < 0) startRow = 0;
+    /* era so o calculo acima, em linhas REAIS (480 / pixelsPerRow, com pixelsPerRow do BeatSplit do 1o bloco = 32 linhas): num bloco de
+     * BeatSplit 128 (uma batida = 128 linhas) 32 linhas sao 1/4 de batida e as notas/itens sumiam logo depois de passar pelo receptor,
+     * muito antes do topo da tela (Ultra Combo, X3 do Setor 004 sub-bloco 019: so os itens aparecem alem do receptor porque a seta pisada
+     * ja foi consumida). Mesmo criterio do endRow: distancia em linhas VISUAIS. So recua (nunca avanca) o startRow. */
+    if (g_visualRow && g_visualRowCount > 0 && pixelsPerRow > 0.0f) {
+        int sr = (int)actualScrollRow;
+        if (sr >= g_visualRowCount) sr = g_visualRowCount - 1;
+        if (sr < 0) sr = 0;
+        float targetVisualStart = (float)visualScrollRow - 480.0f / pixelsPerRow - 2.0f;
+        while (sr > 0 && (float)g_visualRow[sr - 1] >= targetVisualStart) sr--;
+        if (sr < startRow) startRow = sr;
+    }
 
     /* endRow: percorre g_visualRow para achar o ultimo actual row visivel na tela.
      * Necessario porque quando beatSplit aumenta (ex: 4->8), cada actual row ocupa
@@ -4747,8 +4817,10 @@ void Gameplay_Render(void)
             }
             // 02.SPR — Receptor com brilho (pisca com BPM)
             // Freedom: oculta junto com 01.SPR
-            if (sprBrilho >= 0 && g_blindTimer[p] > 0 && !g_game.cmdFreedom[p]) {
-                float blindA = (float)g_blindTimer[p] / 10.0f;
+            /* NX: alfa = blink do bloco (DrawBaseArrow); era o g_blindTimer do Exceed/Prex3 (g_chart->beatSplit, 1o bloco), que piscava a
+             * cada linha de BeatSplit e nao a cada batida do BPM */
+            float blindA = (s_nxGauge >= 0) ? nxBlinkNow() : ((g_blindTimer[p] > 0) ? (float)g_blindTimer[p] / 10.0f : 0.0f);
+            if (sprBrilho >= 0 && blindA > 0.0f && !g_game.cmdFreedom[p]) {
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE);
                 int cnt = sprTileCount(sprBrilho);
                 for (int t = cnt - 1; t >= 0; t--) {
@@ -4883,13 +4955,13 @@ void Gameplay_Render(void)
                 int held = g_holdRows[p][panel];
                 if (held >= 0) {
                     int t; Z_TAIL(held, t);
-                    if (t >= 0) { if (!hidNx(held, panel)) Z_DRAW(held, t, true); lastTail = t; }   /* long escondido: nao desenha */
+                    if (t >= 0) { if (!noDrawNx(held, panel)) Z_DRAW(held, t, true); lastTail = t; }   /* long escondido: nao desenha */
                 }
                 /* extra (MODDED): ponta já julgada, desenhada até a linha chegar ao receptor */
                 if (g_tailGhost[p][panel] >= 0) {
                     int gt = g_tailGhost[p][panel];
                     if (held >= 0 || gt >= rows || g_songTime >= getRowTime(gt)) g_tailGhost[p][panel] = -1;
-                    else if (!hidNx(gt, panel)) Z_DRAW(gt, gt, true);
+                    else if (!noDrawNx(gt, panel)) Z_DRAW(gt, gt, true);
                 }
                 /* 2) cabeça acima da tela (não segurada): só se a linha inicial for
                  * corpo/ponta de um hold que ainda tem a cabeça no gráfico */
@@ -4918,7 +4990,7 @@ void Gameplay_Render(void)
                      * é o que sobra de um long solto no meio, que segue subindo. */
                     if (hv != NT_HOLD_H &&
                         !(hv == NT_HOLD_B && h > 0 && Z_PV(h - 1, panel) == 0)) continue;
-                    if (hidNx(h, panel)) { int th_; Z_TAIL(h, th_); if (th_ >= 0) h = th_; continue; }   /* long escondido (C4/C6/C7): nao desenha */
+                    if (noDrawNx(h, panel)) { int th_; Z_TAIL(h, th_); if (th_ >= 0) h = th_; continue; }   /* long escondido (C4/C6/C7): nao desenha */
                     int t; Z_TAIL(h, t);
                     if (t < 0) continue;
                     /* nx2src DrawLongNote (playengine.cpp:2603..2635): com o long perdido (a cabeca ja passou do receptor, y >= STEP_Y) e o botao
@@ -5245,6 +5317,21 @@ void Gameplay_Render(void)
                     /* 0x80 = item enfeite (visível sem bNeedCheck); o Special G/W (0x29/0x2a) NÃO é desenhado: seta invisível (original) */
                     if (!val && (ms & 0x7f) >= 0x14 && (ms & 0x7f) <= 0x28) {   /* item */
                         int it = g_misItemSpr[(ms & 0x7f) - 0x14];
+                        /* visibilidade do item (nx2src playengine.cpp:2779..2803): Attr & 0x30 == 0 -> nunca desenhado (coracao escondido do EF169);
+                         * 0x10 Appear / 0x20 Vanish -> fade pela altura (nxFadeA/W); os modificadores Appear/Vanish limpam 0x20/0x10 (:1399..1408) */
+                        float itemAlpha = 1.0f;
+                        if (g_chart && g_chart->isNX10 && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10) {
+                            int iv = g_chart->rows[ri].noteVis[panel];
+                            int bits = (iv == 4) ? 0 : (iv == 0) ? 3 : iv;
+                            if (g_game.cmdAppear[p]) bits &= ~2;
+                            if (g_game.cmdVanish[p]) bits &= ~1;
+                            if (!bits) it = -1;
+                            else if (bits != 3) {
+                                float vf = (y - nxFadeA()) / nxFadeW();
+                                vf = vf < 0.0f ? 0.0f : (vf > 1.0f ? 1.0f : vf);
+                                itemAlpha = (bits == 2) ? vf : 1.0f - vf;
+                            }
+                        }
                         if (it >= 0) {
                             /* 0x806ec9e: tile = [play+0x103f0], o mesmo quadro (0..5) das setas */
                             int icnt = sprTileCount(it);
@@ -5254,7 +5341,7 @@ void Gameplay_Render(void)
                             int as = (ab == 0) ? g_fontArrow542 : (ab == 1) ? g_fontArrow541 : (ab == 2) ? g_fontArrow545 :
                                      (ab == 3) ? g_fontArrow543 : g_fontArrow544;
                             float aw = as >= 0 ? (float)g_game.sprTiles[as].srcW : (float)PANEL_SIZE;
-                            Sprite_DrawTileUV(it, posX[panel] + aw / 2.0f + XM_DXP(panel, y), y, isw, ish, 1.0f);
+                            Sprite_DrawTileUV(it, posX[panel] + aw / 2.0f + XM_DXP(panel, y), y, isw, ish, itemAlpha);
                         }
                         continue;
                     }
@@ -5300,7 +5387,7 @@ void Gameplay_Render(void)
                     /* .NX de missao: seta so com bDrawBegin (0x20, Vanish) ou so com bDrawEnd (0x10, Appear); os modificadores
                      * Appear/Vanish limpam 0x20/0x10 (playengine.cpp:1399..1408); sem nenhum dos dois bits a seta nao e desenhada */
                     if (!isHalfDouble && g_chart && ri >= 0 && ri < (int)g_chart->rowCount && panel >= 0 && panel < 10) {
-                        if (g_chart->rows[ri].noteHid[panel]) continue;   /* tap escondido (.NX): julgado, nunca desenhado */
+                        if (noDrawNx(ri, panel)) continue;   /* tap escondido/invisible (.NX): julgado, nunca desenhado */
                         int nvis = g_chart->rows[ri].noteVis[panel];
                         if (nvis) {
                             if (g_game.cmdAppear[p]) nvis &= ~2;

@@ -260,7 +260,7 @@ static int condVar(const char* n, int p, int rank, bool* ok) {
     if (!_stricmp(n, "hidden")) return m->hidden;
     if (!_stricmp(n, "allhidden")) return m->allHidden;
     if (!_stricmp(n, "maxcombo")) return (int)s->maxCombo[p];
-    if (!_stricmp(n, "misscombo")) return (int)s->missCombo[p];
+    if (!_stricmp(n, "misscombo")) return g_nxMaxMissCombo[p];   /* era: s->missCombo[p] (corrente). mission.cpp:305 le Count[eCountMissCombo][1] = o MAXIMO */
     if (!_stricmp(n, "score")) return (int)s->score[p];
     if (!_stricmp(n, "item")) return m->item;
     if (!_stricmp(n, "allitem")) return m->allItem;

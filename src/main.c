@@ -4,6 +4,7 @@
 #include "movie.h"
 #include "vsl.h"
 #include <SDL.h>
+#include <time.h>
 
 extern bool Window_Create(HINSTANCE hInstance, int width, int height, bool fullscreen);
 extern void Window_Destroy(void);
@@ -1387,6 +1388,7 @@ int main(int argc, char** argv) {
     (void)argv;
 
     Platform_InitCWD();
+    srand((unsigned)time(NULL));   /* PIUNX2C main.cpp:161: srand(time(NULL)); sem isso rand() repetia a mesma sequencia a cada execucao (sorteio de ramos da Division, itens ran...) */
     Game_Init(NULL);
     Game_MainLoop();
     Game_Shutdown();

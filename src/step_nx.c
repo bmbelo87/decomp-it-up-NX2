@@ -120,8 +120,14 @@ static void nxFillRow(StepRow* r, const uint16_t* c, int cols)
         /* nota escondida: bNeedCheck + bNoMiss e nenhum bit de visibilidade (nx2src step.h; JudgeLine: bHidden = nomiss && !visible). Os taps hidden
          * das missoes ja viram o codigo 0x0e (nxCell); aqui entram os longs hidden (C4/C6/C7) e os taps hidden das musicas normais */
         if ((c[i] & 0x80) && (c[i] & 0x40) && !(c[i] & 0x30) && (c[i] & 7) >= 3 && !(s_nxMission && (c[i] & 7) == 3)) r->noteHid[d] = 1;
+        /* INVISIBLE (0x83/0x84/0x86/0x87: bNeedCheck, SEM bNoMiss, sem bits de visibilidade): julgada e nunca desenhada, mas perder da MISS (2) */
+        else if ((c[i] & 0x80) && !(c[i] & 0x40) && !(c[i] & 0x30) && (c[i] & 7) >= 3 && !(s_nxMission && (c[i] & 7) == 3)) r->noteHid[d] = 2;
+        /* bNoMiss + bNeedCheck COM visibilidade (0xF3/0xE3/0xD3 e longs): perder nao da MISS (piu JudgeLine 0x8075fc0: nomiss = AND de bNoMiss) */
+        if ((c[i] & 0x80) && (c[i] & 0x40) && (c[i] & 0x30) && (c[i] & 7) >= 3) r->noteNoMiss[d] = (c[i] & 0x10) ? 2 : 1;   /* 2 = bDrawEnd (bVisible do JudgeLine: so 0x10 conta; 0xE3 Vanish = 1 = bHidden) */
         r->noteGhost[d] = nxGhost(c[i]);   /* GHOST: ver nxGhost/nxCell */
         if (s_nxMission && (c[i] & 7) == 3) { int vv = (c[i] >> 4) & 3; r->noteVis[d] = (vv == 1 || vv == 2) ? (uint8_t)vv : 0; }   /* 0x63 = bDrawBegin = Vanish */
+        /* ITEM (Attr & 7 == 1): mesma regra de visibilidade do tap (playengine.cpp:2779..2803, case Item). 0xC1/0xF1.. sem bits = escondido (4) */
+        if (s_nxMission && (c[i] & 7) == 1) { int vv = (c[i] >> 4) & 3; r->noteVis[d] = (vv == 0) ? 4 : (vv == 3) ? 0 : (uint8_t)vv; }
     }
     r->half1.dl = v[0]; r->half1.ul = v[1]; r->half1.cn = v[2]; r->half1.ur = v[3]; r->half1.dr = v[4];
     if (cols == 5) r->half2 = r->half1;   /* single: P2 le a mesma metade (como no .SEE) */

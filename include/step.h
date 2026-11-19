@@ -63,9 +63,13 @@ typedef struct {
     uint8_t  idBank;   /* .NX: Id_Bank da 1a nota da linha (banco de julgamento = & 3, skin = >> 2). ATENCAO: ha linhas com bancos/skins
                         * misturados (EF032/NM.NX: 325 linhas; 45 arquivos EE e EF) - o comentario antigo ("nao misturam") estava errado */
     uint8_t  noteVis[10];    /* .NX de missao: (Attr & 0x30) >> 4 so quando parcial: 1 = bDrawEnd (Appear), 2 = bDrawBegin (Vanish); 0 = sem restricao
-                              * (nx2src playengine.cpp:2725..2781: fade[(Attr & VisibilityMask) / bDrawEnd], enum {Hidden, Appear, Disappear, Visible}) */
+                              * (nx2src playengine.cpp:2725..2781: fade[(Attr & VisibilityMask) / bDrawEnd], enum {Hidden, Appear, Disappear, Visible})
+                              * ITENS de missao (Attr & 7 == 1): o mesmo campo, mas 4 = sem nenhum bit de visibilidade (item escondido, ex.: coracao 0xC1 do
+                              * EF169/Dead End: coletado ao pisar e nunca desenhado; o DrawLine nao desenha nota com Attr & 0x30 == 0) */
     uint8_t  noteHid[10];    /* .NX: 1 = nota ESCONDIDA (Attr com bNeedCheck + bNoMiss e sem bits de visibilidade 0x30: julgada, nunca desenhada,
                               * perdida nao da MISS). Vale para taps e longs (E31/CR.NX: longs C4/C6/C7 de 128 splits). Missoes: taps hidden ja viram 0x0e */
+    uint8_t  noteNoMiss[10]; /* .NX: 1 = nota VISIVEL com bNoMiss + bNeedCheck (Bonus H_ 0xF3, Hidden Vanish/Appear 0xE3/0xD3): desenhada e julgada, mas se
+                              * a linha so tem notas bNoMiss, perder NAO da MISS nem quebra combo (piu JudgeLine 0x8075fc0: nomiss = AND de bNoMiss) */
     uint8_t  noteGhost[10];  /* .NX: tipo da nota GHOST (NT_TAP/NT_HOLD_H/B/T; tap 0x73, long 0x74/0x76/0x77: visivel e SEM bNeedCheck). Desenhada como nota
                               * comum, nao e julgada: sem acerto, sem MISS, sem total (a celula julgada fica 0; StepEdit mostra um G sobre a seta). E01, E59, EF515 */
     uint8_t  noteBank[10];   /* .NX: Id_Bank de CADA coluna (mesma ordem das colunas do arquivo; so notas, Attr & 7 >= 3).

@@ -278,6 +278,7 @@ void Nx2Info_Clear(void);
 extern int g_nx2WGStart, g_nx2WGDisp, g_nx2WGLimit, g_nx2WGBonus;   /* gauge do WORLD MAX: @inicial %exibição #limite e bônus da vida comprada */
 extern int g_nxBankJudge[2][3][5], g_nxBankTotal[2][3];          /* estatisticas por banco de julgamento (NX2 m_Stat[bank]) */
 extern int g_nxBankMaxCombo[2][3], g_nxBankMaxMissCombo[2][3];
+extern int g_nxMaxMissCombo[2];   /* m_Stat[3].Count[eCountMissCombo][1]: MAIOR sequencia de MISS (as condicoes de missao e a World Grade leem este, nao o corrente) */
 extern bool g_nx2WorldBreak;       /* missão com Break ON (comando 'o'): só então a vida zerada dá Stage Break */
 int  Nx2World_LivesLeft(void);
 int  Nx2WG_ClearCond(int player, int idx, int rank);   /* F6 (statistics): CalcExpr da condição idx (0..3) */
