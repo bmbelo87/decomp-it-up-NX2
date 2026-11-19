@@ -2395,7 +2395,12 @@ static void judgeRows(int p)
         (void)hitNow;
         /* nx2src step.cpp:957 (if (pLine2 && maskedHolds) break): com o botao do long ainda segurado, so uma linha dele e consumida por quadro;
          * cabeca e cauda de um long curto nao somem no mesmo quadro. A cauda limpa o bit (maskedHolds &= ~bit) e nao para. */
-        if (holdConsumed) break;
+        /* era: if (holdConsumed) break;   (incondicional: 1 linha de long por quadro). EF061 -d (The Left Foot, B05): o long final troca de BeatSplit
+         * (32/15/9/3/2/1) e as primeiras linhas ficam a ~10 ms uma da outra (188.6 BPM, split 32): com 1 linha por quadro (16,7 ms) o atraso crescia,
+         * as linhas passavam da janela de BAD e davam MISS mesmo segurando. step.cpp:945..1025: o laco NAO sai depois de uma linha; todas as linhas
+         * com -(P) < diff < D+I+P sao consumidas no quadro (so a CABECA com v112 > 0 e a cauda soltam o bit de maskedHolds). Aqui o freio (1 por quadro)
+         * so vale para linha ainda a frente do receptor (diff <= 0: long curto nao some antes da hora); linhas ja passadas (diff > 0) sao consumidas. */
+        if (holdConsumed && diff <= 0.0) break;
     }
 
     /* 2) MISS: passou da janela de BAD com nota sem pisar -> um MISS na linha */
