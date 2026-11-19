@@ -122,7 +122,10 @@ static int  s_titleFadeOut;     /* CTitle::End: 0..60 */
 static bool attractFree(void) { return g_game.gameStyleModded && Coin_IsFreePlay(); }
 
 bool Attract_HasCredit(void) {
-    if (!attractFree()) return Coin_HasCredit();
+    /* era: if (!attractFree()) return Coin_HasCredit();
+     * Pedido do usuario: moeda PARCIAL (COIN1.WAV, ex.: 1/2) tambem tira a atracao e leva ao TITLE; la a tela fica parada (semMoeda = false
+     * enquanto svcCoinTotal != 0) e so o credito fechado (COIN2.WAV) libera o CENTER STEP. Vale so com moeda (FREE PLAY/EVENT nao tem parcial). */
+    if (!attractFree()) return Coin_HasCredit() || (!Coin_IsFreePlay() && g_game.svcCoinTotal > 0);
     if (Input_IsPadHit(0, PAD_C) || Input_IsPadHit(1, PAD_C)) s_attractWantTitle = true;
     return s_attractWantTitle;
 }
