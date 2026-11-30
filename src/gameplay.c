@@ -1325,6 +1325,9 @@ static void holdHitFx(int player, int pan, int row);
 static bool rowOnlyLong(int player, int row);
 static void nxLoadSkins(void);
 static void nxLoadNoteSkins(void);
+static void nxRandomSkinBanks(void);
+static uint8_t* s_rskBank[2];                    /* RSK, por jogador: banco 0..2 de cada celula (linha * 10 + painel) */
+static uint32_t s_rskRows[2];
 static int g_blindTimer[2];
 static int g_prevBlindRow;
 static int g_lastPerfectRow[2][MAX_PANELS];
@@ -3322,6 +3325,8 @@ void Gameplay_Start(int songId)
     SongMode* mode = &g_game.songDB.modes[g_game.selectedModeIndex];
     int diffTier = g_game.selectedDifficulty;
     loadChartForSong(songId, diffTier, mode->name);
+    { const char* e = getenv("PUMPY_TEST_RSK"); if (e && atoi(e)) g_game.cmdRandomSkin[0] = true; }   /* teste */
+    { const char* e = getenv("PUMPY_TEST_RS"); if (e && atoi(e)) g_game.cmdRandomStep[0] = true; }   /* teste */
     if (g_hexSongIds && g_songLoaded) nxLoadNoteSkins();   /* NX2 m_Skin[1..2]: precisa do chart já lido */
 
     /* 2P Single: duplicar half1 → half2 para que P2 veja os mesmos padrões de P1.
@@ -3354,11 +3359,13 @@ void Gameplay_Start(int songId)
         /* Random Step: permutacao aleatoria por row */
         bool rsP1 = (g_game.activePlayerMask & 0x1) && g_game.cmdRandomStep[0];
         bool rsP2 = (g_game.activePlayerMask & 0x2) && g_game.cmdRandomStep[1];
+        Step_RandomMoveArrays(g_ctxN > 1 || g_game.activePlayerMask != 0x3);   /* vetores por coluna so seguem a permutacao quando cada jogador tem o seu chart */
         if (g_ctxN > 1) {
             if (rsP1) Step_ApplyRandomShuffle(g_ctx[0].chart, chartMode, true, false);
             if (rsP2) Step_ApplyRandomShuffle(g_ctx[1].chart, chartMode, false, true);
         } else if (rsP1 || rsP2)
             Step_ApplyRandomShuffle(g_chart, chartMode, rsP1, rsP2);
+        nxRandomSkinBanks();   /* RSK: depois do Mirror/RS */
     }
 
     /* g_hasAudio nunca era atribuida (sempre false): o fim por "musica acabou"
@@ -3415,6 +3422,7 @@ void Gameplay_DoubleToOwner(void)
 
 void Gameplay_Exit(void)
 {
+    for (int p = 0; p < 2; p++) { free(s_rskBank[p]); s_rskBank[p] = NULL; s_rskRows[p] = 0; }
     BGM_Stop();
 
     if (g_songLoaded)
@@ -4402,17 +4410,28 @@ static void nxSkinLoadSet(NxSkinSet* k, int sk)
  * ---------------------------------------------------------------------- */
 static NxSkinSet s_noteSkin[3] = { { -1 }, { -1 }, { -1 } };   /* [0] não usado */
 static bool s_noteSkinOn;
+/* RANDOM SKIN (RSK, GAMEMODE_RANDOMSKIN; nx2src playengine.cpp:1249 e :1410): 3 skins sorteadas por jogador (rand() % 19) e CADA NOTA (tap e cabeca de long)
+ * recebe um banco sorteado entre {0,1,2} (RandomChange): a nota usa m_Skin[banco]. era: so uma skin sorteada para o jogador inteiro. */
+static NxSkinSet s_rskSet[2][3];                 /* [jogador][slot] (slot 0 = skin do jogador, s_skinSet) */
 static int  s_noteSkinCur;                                     /* slot aplicado nos globais (0 = jogador) */
 
 static void nxNoteSkinUse(int p, int ri, int col)
 {
     if (!s_noteSkinOn || !g_chart || ri < 0 || ri >= (int)g_chart->rowCount || col < 0 || col > 9) return;
-    int n = g_chart->rows[ri].noteBank[col] >> 2;
-    if (n > 2 || s_noteSkin[n].idx < 0) n = 0;
-    if (n == s_noteSkinCur) return;
-    s_noteSkinCur = n;
+    int n; const NxSkinSet* k;
+    if (g_game.cmdRandomSkin[p & 1] && s_rskBank[p & 1] && (uint32_t)ri < s_rskRows[p & 1]) {
+        n = s_rskBank[p & 1][ri * 10 + col]; if (n > 2) n = 0;
+        k = &s_rskSet[p & 1][n];
+        if (n && k->idx < 0) n = 0;
+    } else {
+        n = g_chart->rows[ri].noteBank[col] >> 2;
+        if (n > 2 || s_noteSkin[n].idx < 0) n = 0;
+        k = &s_noteSkin[n];
+    }
+    int key = n ? (((p & 1) << 2) | n) + 1 : 0;   /* 0 = skin do jogador; senao (jogador, slot) */
+    if (key == s_noteSkinCur) return;
+    s_noteSkinCur = key;
     if (n == 0) { nxSkinUse(p); return; }
-    const NxSkinSet* k = &s_noteSkin[n];
     g_skinArrows = k->skinArrows;
     for (int i = 0; i < 5; i++) {
         g_skinTap[i] = k->tap[i]; g_skinL1[i] = k->l1[i]; g_skinL2[i] = k->l2[i];
@@ -4473,7 +4492,42 @@ static void nxLoadNoteSkins(void)
             Log_Print("GP: skin por nota, slot %d = SKIN%02d (tiles SPR %d)\n", n, sk, g_game.sprTileCount);
         }
     }
+    /* RSK: 2 skins extras sorteadas por jogador (a do slot 0 ja foi sorteada na Select); o banco de cada nota sai em nxRandomSkinBanks */
+    for (int p = 0; p < 2; p++) for (int n = 0; n < 3; n++) s_rskSet[p][n].idx = -1;
+    for (int p = 0; p < 2; p++) {
+        if (!((g_game.activePlayerMask & (1 << p)) && g_game.cmdRandomSkin[p])) continue;
+        for (int n = 1; n <= 2; n++) {
+            int sk = rand() % 19;
+            nxSkinLoadSet(&s_rskSet[p][n], sk);
+            s_noteSkinOn = true;
+            Log_Print("GP: RSK P%d slot %d = SKIN%02d\n", p + 1, n, sk);
+        }
+    }
     if (s_noteSkinOn) nxSkinUse(0);
+}
+
+/* RSK: banco 0..2 sorteado para cada tap e cabeca de long de cada jogador com o RSK ligado (RandomChange, nx2src playengine.cpp:1410..1422).
+ * Depois do Mirror/RS, que movem a celula inteira. */
+static void nxRandomSkinBanks(void)
+{
+    for (int p = 0; p < 2; p++) {
+        free(s_rskBank[p]); s_rskBank[p] = NULL; s_rskRows[p] = 0;
+        if (!((g_game.activePlayerMask & (1 << p)) && g_game.cmdRandomSkin[p]) || !g_chart || !g_chart->rows || !g_chart->rowCount) continue;
+        StepChart* ch = (g_ctxN > 1 && p == 1) ? g_ctx[1].chart : ((g_ctxN > 1) ? g_ctx[0].chart : g_chart);
+        s_rskBank[p] = (uint8_t*)calloc((size_t)ch->rowCount * 10, 1);
+        if (!s_rskBank[p]) continue;
+        s_rskRows[p] = ch->rowCount;
+        int nPan = isHDMode() ? 6 : (isDNMode() ? 10 : 5);
+        int cnt[3] = { 0, 0, 0 };
+        for (uint32_t r = 0; r < ch->rowCount; r++)
+            for (int pan = 0; pan < nPan; pan++) {
+                uint8_t v = isHDMode() ? getNoteHD(&ch->rows[r], pan) : (isDNMode() ? getDNPanelValue(&ch->rows[r], pan) : getPanelValue(&ch->rows[r], pan, p));
+                if (v != NT_TAP && v != NT_HOLD_H) continue;
+                int b = rand() % 3;
+                s_rskBank[p][r * 10 + pan] = (uint8_t)b; cnt[b]++;
+            }
+        Log_Print("GP: RSK P%d: bancos %d/%d/%d\n", p + 1, cnt[0], cnt[1], cnt[2]);
+    }
 }
 
 /* Zero 0x807ff20 (arrowp.spr ao pisar). Separado do bloco do receptor para ser
@@ -6471,12 +6525,12 @@ void Gameplay_Render(void)
         int mm = (int)(t / 60.0), ss = (int)t % 60, cc = (int)((t - (int)t) * 100.0);
         char tb[48];
         snprintf(tb, sizeof(tb), "%02d:%02d.%02d", mm, ss, cc);
-        Font_DrawStringCenteredScaled(322, 218, tb, 0, 0, 0, 1, 3.0f);
-        Font_DrawStringCenteredScaled(320, 216, tb, 1, 1, 0, 1, 3.0f);
+        NxFont_DrawDebug(322, 218, tb, 0, 0, 0, 1, 3.0f, true);   /* era: Font_DrawStringCenteredScaled */
+        NxFont_DrawDebug(320, 216, tb, 1, 1, 1, 1, 3.0f, true);   /* era: Font_DrawStringCenteredScaled */
         if (g_game.isVSL && g_vsl.active) {
             snprintf(tb, sizeof(tb), "VSL frame %d", g_game.bgaFrame);
-            Font_DrawStringCenteredScaled(321, 267, tb, 0, 0, 0, 1, 1.5f);
-            Font_DrawStringCenteredScaled(320, 266, tb, 1, 1, 1, 1, 1.5f);
+            NxFont_DrawDebug(321, 267, tb, 0, 0, 0, 1, 1.5f, true);   /* era: Font_DrawStringCenteredScaled */
+            NxFont_DrawDebug(320, 266, tb, 1, 1, 1, 1, 1.5f, true);   /* era: Font_DrawStringCenteredScaled */
         }
         { /* DIAG: PUMPY_DUMP_DIR + PUMPY_DUMP_AT (s) -> salva o framebuffer em BMP */
             static int dumped = 0; const char* dd = getenv("PUMPY_DUMP_DIR"); const char* dl = getenv("PUMPY_DUMP_AT");

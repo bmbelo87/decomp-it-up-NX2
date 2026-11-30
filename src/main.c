@@ -5,6 +5,9 @@
 #include "vsl.h"
 #include <SDL.h>
 #include <time.h>
+#ifndef _WIN32
+#include <unistd.h>   /* sysconf (DrawFPS) */
+#endif
 
 extern bool Window_Create(HINSTANCE hInstance, int width, int height, bool fullscreen);
 extern void Window_Destroy(void);
@@ -189,6 +192,7 @@ void Game_ResetAllCheats(void) {
         g_game.cmdSpeedMult[_p]      = 1;
         g_game.cmdMirror[_p]         = false;
         g_game.cmdRandomStep[_p]     = false;
+        g_game.cmdRandomSkin[_p]     = false;
         g_game.cmdRandomVelocity[_p] = false;
         g_game.cmdEarthworm[_p]      = false;
         g_game.cmdFreedom[_p]        = false;
@@ -936,12 +940,60 @@ void Game_Update(float dt) {
     memcpy(g_game.input.prevKeys, g_game.input.keys, sizeof(g_game.input.keys));
 }
 
+/* piu 0x8053d40 (CPIU::DrawFPS, main.cpp:710), chamada quando a variável DRAWFPS está ligada (/drawfps; aqui também o F11).
+ * Fonte g_HAN (objeto 0x9df5838, Printf 0x805c030) com sombra: preto em (x, y), branco em (x - 1, y + 1), Y para cima.
+ * Extra do port: o texto usa a fonte do SETUP (NxFont_Draw); a g_HAN tem desenhista próprio (0x805be00), não portado. */
+static void drawFpsText(float x, float y, const char* s)
+{
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glColor4f(0.0f, 0.0f, 0.0f, 1.0f); NxFont_Draw(x, y, s);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f); NxFont_Draw(x - 1.0f, y + 1.0f, s);
+    glPopAttrib();
+}
+
+static void Render_StateInfo(void) {
+    static float fps = 0.0f;              /* 0x81e2360 */
+    static int df = 0;                    /* 0x81e235c */
+    static unsigned int prevTick = 0;     /* 0x81e2358 */
+    static const char bars[] = ": ";      /* 0x80f1b3c */
+    char buf[2048];
+    unsigned int cur = (unsigned int)timeGetTime();
+    unsigned int dt = cur - prevTick;
+    df++;
+    if (dt > 1000) { fps = (float)(df * 1000) / (float)dt; df = 0; prevTick = cur; }
+
+    int texNum = 0; long long texCap = 0;   /* 0x95ef468 / 0x95ef46c: textura carregadas e bytes */
+    for (int i = 0; i < MAX_TEXTURES; i++)
+        if (g_game.textures[i].inUse) { texNum++; texCap += (long long)g_game.textures[i].width * g_game.textures[i].height * 4; }
+    snprintf(buf, sizeof(buf), "Texture Num: %d, Texture Capacity: %d (%gK)", texNum, (int)texCap, (double)texCap / 1024.0);
+    drawFpsText((float)(640 - 8 * (int)strlen(buf)), 48.0f, buf);
+    snprintf(buf, sizeof(buf), "UPTIME: %02d%c%02d%c%02d", cur / 3600000u, bars[(cur / 500) % 2], (cur / 60000u) % 60, bars[(cur / 500) % 2], cur / 1000u % 60);
+    drawFpsText((float)(640 - 8 * (int)strlen(buf)), 32.0f, buf);
+    snprintf(buf, sizeof(buf), "FPS: %g", fps);
+    drawFpsText(553.0f, 15.0f, buf);      /* o piu usa (553, 15) para o preto e (552, 16) para o branco, igual ao padrão */
+    {   /* LINUX_: sysconf(_SC_AVPHYS_PAGES) * sysconf(_SC_PAGE_SIZE) / 1024 */
+#ifdef _WIN32
+        MEMORYSTATUSEX ms; ms.dwLength = sizeof(ms); GlobalMemoryStatusEx(&ms);
+        double freeBytes = (double)ms.ullAvailPhys;
+#elif defined(_SC_AVPHYS_PAGES)
+        double freeBytes = (double)sysconf(_SC_AVPHYS_PAGES) * (double)sysconf(_SC_PAGESIZE);
+#else
+        double freeBytes = 0.0;   /* macOS: sem _SC_AVPHYS_PAGES */
+#endif
+        snprintf(buf, sizeof(buf), "FREE: %2.1fK", freeBytes / 1024.0);
+    }
+    drawFpsText((float)(640 - 8 * ((int)strlen(buf) + 1)), 0.0f, buf);
+}
+
+#if 0   /* era: overlay do port (State/BGA/BGM/Mode), substituído pelo DrawFPS do piu */
 static void Render_StateInfo(void) {
     static uint32_t lastFpsTime = 0;
     static int fpsCount = 0;
     static float currentFps = 0;
     char buf[256];
-    int y = -4;
+    int y = 6;   /* era: -4 (a 1a linha saía cortada no topo) */
 
     fpsCount++;
     uint32_t now = timeGetTime();
@@ -954,13 +1006,12 @@ static void Render_StateInfo(void) {
     // FPS no canto inferior direito
     snprintf(buf, sizeof(buf), "FPS: %.1f", currentFps);
     int fw = (int)strlen(buf) * 8;
-    Font_DrawString(g_game.screenWidth - fw - 8, 20,
-                    buf, 1.0f, 1.0f, 0.0f, 1.0f);
+    NxFont_DrawDebug(g_game.screenWidth - fw - 8, 480 - 16 - 6, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString */
 
     snprintf(buf, sizeof(buf), "State: %s  Frame: %u/%u",
              State_ToString(g_game.state), g_game.stateFrame, g_game.frameCounter);
-    Font_DrawString(8, y, buf, 1.0f, 1.0f, 0.0f, 1.0f);
-    y += 16;
+    NxFont_DrawDebug(8, y, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString (fonte da Prex3) */
+    y += 18;
 
     if (g_game.isVSL && g_vsl.active) {
         int songId = 0;
@@ -972,18 +1023,18 @@ static void Render_StateInfo(void) {
         }
         snprintf(buf, sizeof(buf), "BGA: %d.DAT - VSL | frame=%d/%d | meshs=%d",
                  songId, g_game.bgaFrame, g_vsl.frameCount, g_vsl.meshTableCount);
-        Font_DrawString(8, y, buf, 1.0f, 1.0f, 0.0f, 1.0f);
-        y += 16;
+        NxFont_DrawDebug(8, y, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString (fonte da Prex3) */
+        y += 18;
     } else if (g_game.bgaPicCount > 0) {
         BGAPicture* pic = &g_game.bgaPics[0];
         snprintf(buf, sizeof(buf), "BGA: %s | layers=%d | frame=%d/%d | tiles=%d",
                  pic->name, pic->layerCount, g_game.bgaFrame, g_game.bgaMaxFrame, g_game.sprTileCount);
-        Font_DrawString(8, y, buf, 1.0f, 1.0f, 0.0f, 1.0f);
-        y += 16;
+        NxFont_DrawDebug(8, y, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString (fonte da Prex3) */
+        y += 18;
     } else {
         snprintf(buf, sizeof(buf), "BGA: (none loaded)");
-        Font_DrawString(8, y, buf, 1.0f, 1.0f, 0.0f, 1.0f);
-        y += 16;
+        NxFont_DrawDebug(8, y, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString (fonte da Prex3) */
+        y += 18;
     }
     
     if (g_game.bgm.buffer || g_game.bgm.useMCI) {
@@ -991,8 +1042,8 @@ static void Render_StateInfo(void) {
                  g_game.bgm.name[0] ? g_game.bgm.name : "(unnamed)",
                  g_game.bgm.useMCI ? "MCI" : "DSound",
                  g_game.bgm.playing);
-        Font_DrawString(8, y, buf, 1.0f, 1.0f, 0.0f, 1.0f);
-        y += 16;
+        NxFont_DrawDebug(8, y, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString (fonte da Prex3) */
+        y += 18;
     }
     
     if (g_game.state == STATE_SONG_SELECT || g_game.state == STATE_SONG_SELECT_B) {
@@ -1001,11 +1052,13 @@ static void Render_StateInfo(void) {
             snprintf(buf, sizeof(buf), "Mode: %s | Song %d/%d | Preview ID=%d",
                      mode->name, g_game.songSelectHighlighted + 1, mode->songCount,
                      g_game.previewSongId);
-            Font_DrawString(8, y, buf, 1.0f, 1.0f, 0.0f, 1.0f);
-            y += 16;
+            NxFont_DrawDebug(8, y, buf, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, false);   /* era: Font_DrawString (fonte da Prex3) */
+            y += 18;
         }
     }
 }
+
+#endif
 
 void Game_Render(void) {
     Gameplay_RefreshClock();

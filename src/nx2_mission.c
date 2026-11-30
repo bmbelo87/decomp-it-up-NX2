@@ -356,9 +356,51 @@ void NxMission_ChangeData(int another)
     }
 }
 
+/* Mine Zone (Harena): os 10 charts EF268..EF277 não existem em STEP/; o SONG deles é texto ("Ar M R 1"), não hex.
+ * piu 0x807b062..0x807b501 (CPlayEngine, "PLAY" da missão): procura a track em randtbl (0x80f6ae0, 10 x {track, modo, lo, hi, canal})
+ * e faz SetParentTrack(track, GetRandomTrack(modo, lo, hi, canal)) (0x80646d0 / 0x8065100). ParentList em 0x810d804 começa com 0.
+ * O piu difere do nx2src em EF272/EF273: canal 6 (ANOTHER), o nx2src tem 0. */
+static const struct { int track, mode, lo, hi, channel; } k_rndTbl[10] = {   /* modo: 3 = CRAZY, 10 = NIGHTMARE */
+    { 0xEF268, 3,  9, 16, 0 }, { 0xEF269, 10,  9, 16, 0 },
+    { 0xEF270, 3, 17, 99, 0 }, { 0xEF271, 10, 17, 99, 0 },
+    { 0xEF272, 3, 10, 99, 6 }, { 0xEF273, 10, 10, 99, 6 },
+    { 0xEF274, 3, 10, 99, 5 }, { 0xEF275, 10, 10, 99, 5 },
+    { 0xEF276, 3, 10, 99, 4 }, { 0xEF277, 10, 10, 99, 4 },
+};
+static int s_rndParent[10];   /* ParentList "World Tour Random": 0 até o primeiro sorteio */
+
+/* piu 0x8065100 GetRandomTrack: modo 0->N 1->H 3->C 9->F outro->NM; canal 0 pula as do bit 4 (especiais),
+ * canal != 0 exige ChannelInfo == canal; nível do modo dentro de [lo, hi]. */
+static int nxGetRandomTrack(int mode, int lo, int hi, int channel)
+{
+    int i = mode == 0 ? 0 : mode == 1 ? 1 : mode == 3 ? 2 : mode == 9 ? 3 : 4;
+    int a = NX_SONG_BASE;   /* SongList do piu (0x810e520) termina em TrackNum 0; os extras do port ficam fora */
+    for (long guard = 0; guard < 1000000; guard++) {   /* extra do port: o piu repete para sempre se nada servir */
+        const TrackEntry* s = &g_songTable[rand() % a];
+        if (channel) { if (s->channel != channel) continue; }
+        else if (s->channel & 4) continue;
+        if (s->level[i] >= lo && s->level[i] <= hi) return (int)s->id;
+    }
+    Log_Print("NXMISSION: GetRandomTrack(%d, %d, %d, %d): nenhuma música\n", mode, lo, hi, channel);
+    return 0;
+}
+
+/* chamado no RUN da missão (piu 0x807b062): sorteia a música-base se a track estiver em randtbl */
+void NxMission_RandomizeTrack(int track)
+{
+    for (int a = 0; a < 10; a++) {
+        if (k_rndTbl[a].track != track) continue;
+        s_rndParent[a] = nxGetRandomTrack(k_rndTbl[a].mode, k_rndTbl[a].lo, k_rndTbl[a].hi, k_rndTbl[a].channel);
+        Log_Print("NXMISSION: %X -> música sorteada %X\n", track, s_rndParent[a]);
+        return;
+    }
+}
+
 /* WORLD MAX: o chart EFnnn não tem áudio/capa próprios; usa a música do campo SONG (hex) da missão */
 int NxMission_SongIdForStepId(int stepId)
 {
+    for (int a = 0; a < 10; a++)   /* GetParentTrack: ParentList antes do mission.txt; era: strtol("Ar M R 1", 16) = 0xA */
+        if (k_rndTbl[a].track == stepId) return s_rndParent[a] ? s_rndParent[a] : -1;
     char step[16];
     snprintf(step, sizeof(step), "%X", (unsigned)stepId);
     NxMission_Load();

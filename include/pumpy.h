@@ -256,6 +256,7 @@ void NxSports_Store(int st);   /* nx_sports.c */
 extern int g_nxLevel[2];        /* nível do chart por jogador ([jogador+0], 0x807b3cc) */
 extern int g_nxDiffIdx[2];      /* dificuldade por jogador (0 N, 1 H, 2 C, 3 D, 4 NM) */
 void NxFont_Draw(float x, float y, const char* s);   /* nx_font.c: fonte do SETUP (CP949) */
+void NxFont_DrawDebug(int x, int y, const char* s, float r, float g, float b, float a, float scale, bool centered);   /* F11 com a fonte do SETUP */
 bool Gameplay_IsFrozen(void);  /* gameplay.c: stage break, tela parada */
 int  Result_StageSlot(void);     /* result.c: linha 0..2 (1st, 2nd, bonus) das telas SPORTS/sessao/IR */
 bool Gameplay_StarBGA(void);   /* gameplay.c: missao Hidden Parts usa o starfield (testbga.c) */
@@ -738,6 +739,7 @@ typedef struct {
     int  cmdSpeedMult[2];        /* multiplicador de velocidade por jogador: 1..4. Default=1 */
     bool cmdMirror[2];           /* Mirror ativo por jogador */
     bool cmdRandomStep[2];       /* Random Step ativo por jogador */
+    bool cmdRandomSkin[2];       /* Random Skin (GAMEMODE_RANDOMSKIN): 3 skins sorteadas por jogador e uma por nota */
     bool cmdRandomVelocity[2];   /* Random Velocity ativo por jogador */
     bool cmdEarthworm[2];        /* Earthworm ativo por jogador */
     bool cmdFreedom[2];          /* Freedom ativo por jogador (oculta receptor) */

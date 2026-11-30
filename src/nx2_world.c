@@ -1330,6 +1330,7 @@ static void briefingLaunch(void)
         Log_Print("NX2WORLD: itens gastaram %d de mileage (restam %d)\n", s_useMil, g_nx2Prof[s_player].iMileage);
     }
     unsigned joined = 1u << s_player;
+    NxMission_RandomizeTrack((int)id);   /* piu 0x807b062: SetParentTrack(GetRandomTrack(...)) antes do RUN */
     if (diff < 0 || !Select_StartMission((int)id, diff, s_curM->level, joined)) {
         Log_Print("NX2WORLD: missão %x não pôde ser iniciada\n", id);
         s_phase = PH_BRIEF_START;

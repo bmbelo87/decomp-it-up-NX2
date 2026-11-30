@@ -73,3 +73,23 @@ void NxFont_Draw(float x, float y, const char* s)       /* 0x805a560 / 0x8059e40
     glEnd();
     glEnable(GL_TEXTURE_2D);
 }
+
+/* Overlay de debug (F11): mesma convenção do Font_DrawString* (x, y = canto de cima à esquerda, Y para baixo,
+ * 640x480), mas com a fonte do SETUP. Extra do port: o piu não tem esse overlay. */
+void NxFont_DrawDebug(int x, int y, const char* s, float r, float g, float b, float a, float scale, bool centered)
+{
+    if (!s) return;
+    if (centered) x -= (int)((float)strlen(s) * 8.0f * scale / 2.0f);   /* só ASCII no overlay: avanço 8 */
+    glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(r, g, b, a);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glTranslatef((float)x, 480.0f - (float)y - 16.0f * scale, 0.0f);   /* topo do glifo = 480 - y */
+    glScalef(scale, scale, 1.0f);
+    NxFont_Draw(0.0f, 0.0f, s);
+    glPopMatrix();
+    glPopAttrib();
+}

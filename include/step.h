@@ -153,6 +153,7 @@ int Step_SelectChartInSong(const StepSong* song, const char* modeName, int fallb
  * Gera permutação via 4 swaps aleatórios (fiel ao original) e aplica
  * uniformemente a todos os rows — hold continuity garantida. */
 void Step_ApplyRandomShuffle(StepChart* chart, int panelMode, bool shuffleP1, bool shuffleP2);
+void Step_RandomMoveArrays(bool on);
 
 /* Mirror: espelha paineis com permutacao fixa (load time, hold-safe).
  * Single:  Z<->E, Q<->C, S fica       perm5=[3,4,2,0,1]

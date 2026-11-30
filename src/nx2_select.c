@@ -1094,7 +1094,7 @@ static void commandsToGame(int speed[2], bool rv[2])
         speed[p] = (s_cspd[p] > 4 && s_cspd[p] < 8) ? 4 : s_cspd[p]; rv[p] = (s_cspec[p] == 1);
         g_game.cmdEarthworm[p] = (s_cspec[p] == 2);
         g_game.cmdAccel[p] = s_cflag[p][0]; g_game.cmdDecel[p] = s_cflag[p][1];
-        g_game.cmdMirror[p] = s_cflag[p][2]; g_game.cmdRandomStep[p] = s_cflag[p][3];
+        g_game.cmdMirror[p] = s_cflag[p][2]; g_game.cmdRandomStep[p] = s_cflag[p][3]; g_game.cmdRandomSkin[p] = s_crnd[p];
         g_game.cmdFlash[p] = s_cflag[p][4]; g_game.cmdFreedom[p] = s_cflag[p][5];
         g_game.cmdHard[p] = s_cflag[p][11]; g_game.cmdGradeRev[p] = s_cflag[p][6]; g_game.cmdXMode[p] = s_cflag[p][7];
         g_game.cmdVanish[p] = (s_cvan[p] == 1); g_game.cmdNonStep[p] = (s_cvan[p] == 2); g_game.cmdAppear[p] = (s_cvan[p] == 3);

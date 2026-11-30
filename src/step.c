@@ -781,154 +781,87 @@ void Step_ApplyMirror(StepChart* chart, int panelMode, bool mirrorP1, bool mirro
  * panelMode: 0=Single(5p) 1=Double/NM(10p) 2=HalfDouble(6p)
  */
 
-/* Shuffle in-place de um array de inteiros (Fisher-Yates) */
-static void shuffleIntArr(int* arr, int n)
+/* RS como o piu CStep::Randomize (0x809db50): a celula inteira anda; holds seguem a cabeca; ramos da Division tambem (porte do NXA; NX2 nao tem paw/zig). era: embaralho por linha so dos valores. */
+typedef struct { uint8_t v, vis, hid, nm, gh, bank; } RsCell;
+static bool s_rsMoveArrays = true;
+void Step_RandomMoveArrays(bool on) { s_rsMoveArrays = on; }
+
+static int rsCols(int mode) { return mode == 1 ? 10 : (mode == 2 ? 6 : 5); }
+static uint8_t* rsV(StepRow* r, int mode, int half, int k)
 {
-    for (int i = n - 1; i > 0; i--) {
-        int j = rand() % (i + 1);
-        int t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    uint8_t* h1 = (uint8_t*)&r->half1; uint8_t* h2 = (uint8_t*)&r->half2;
+    if (mode == 1) return k < 5 ? &h1[k] : &h2[k - 5];
+    if (mode == 2) { static const int sel[6] = { 0, 0, 0, 1, 1, 1 }, idx[6] = { 2, 3, 4, 0, 1, 2 }; return sel[k] ? &h2[idx[k]] : &h1[idx[k]]; }
+    return half ? &h2[k] : &h1[k];
+}
+static int rsArr(int mode, int k) { return mode == 2 ? k + 2 : k; }   /* indice nos vetores por coluna do StepRow (HD: colunas 2..7) */
+
+static void rsRow(StepRow* r, int mode, int half, int* A, bool arrays)
+{
+    int n = rsCols(mode);
+    RsCell c[10], t[10];
+    int S[10], D[10], ns = 0;
+    for (int k = 0; k < n; k++) {
+        int ai = rsArr(mode, k);
+        c[k].v = *rsV(r, mode, half, k);
+        c[k].vis = r->noteVis[ai]; c[k].hid = r->noteHid[ai]; c[k].nm = r->noteNoMiss[ai]; c[k].gh = r->noteGhost[ai];
+        c[k].bank = r->noteBank[ai];
+        bool follow = c[k].v == NT_HOLD_B || c[k].v == NT_HOLD_T || c[k].gh == NT_HOLD_B || c[k].gh == NT_HOLD_T;
+        if (!follow) { S[ns] = k; D[ns] = A[k]; ns++; }
+    }
+    for (int idx = ns - 1; idx >= 0; idx--) {   /* 0x809dcb0 */
+        int q = rand() % (idx + 1);
+        A[S[q]] = D[idx];
+        S[q] = S[idx];
+    }
+    for (int k = 0; k < n; k++) t[A[k]] = c[k];
+    for (int k = 0; k < n; k++) {
+        int ai = rsArr(mode, k);
+        *rsV(r, mode, half, k) = t[k].v;
+        if (!arrays) continue;
+        r->noteVis[ai] = t[k].vis; r->noteHid[ai] = t[k].hid; r->noteNoMiss[ai] = t[k].nm; r->noteGhost[ai] = t[k].gh;
+        r->noteBank[ai] = t[k].bank;
     }
 }
 
-/* Single: embaralha half1 (playerHalf=0) ou half2 (playerHalf=1) por row */
-static void rsShuffleSingle(StepChart* chart, int playerHalf)
+static void rsPass(StepChart* chart, int mode, int half, bool arrays)
 {
-    int holdDest[5];
-    for (int i = 0; i < 5; i++) holdDest[i] = -1;
-
+    int n = rsCols(mode);
+    int A[10], snap[STEP_DIV_MAX_PAGES][10];
+    bool have[STEP_DIV_MAX_PAGES] = { false };
+    for (int k = 0; k < 10; k++) A[k] = k;
     for (uint32_t ri = 0; ri < chart->rowCount; ri++) {
-        StepHalf* h = (playerHalf == 0) ? &chart->rows[ri].half1 : &chart->rows[ri].half2;
-        uint8_t v[5] = { h->dl, h->ul, h->cn, h->ur, h->dr };
-        uint8_t o[5] = { 0 };
-        bool occ[5] = { false, false, false, false, false };
-
-        /* Passo 1: bodies/tails vao para holdDest */
-        for (int i = 0; i < 5; i++) {
-            if (v[i] == NT_HOLD_B || v[i] == NT_HOLD_T) {
-                int d = holdDest[i];
-                if (d >= 0 && d < 5) { o[d] = v[i]; occ[d] = true; }
-                if (v[i] == NT_HOLD_T) holdDest[i] = -1;
-            }
-        }
-
-        /* Passo 2: coleta paineis livres (src) e slots livres (dst) */
-        int src[5]; int sc = 0;
-        int dst[5]; int dc = 0;
-        for (int i = 0; i < 5; i++) {
-            if (v[i] != 0 && v[i] != NT_HOLD_B && v[i] != NT_HOLD_T) src[sc++] = i;
-            if (!occ[i]) dst[dc++] = i;
-        }
-
-        /* Passo 3: shuffle dos paineis fonte → slots livres */
-        shuffleIntArr(dst, dc);  /* embaralha DESTINOS — garante slot aleatorio mesmo com 1 nota */
-        for (int i = 0; i < sc; i++) {
-            int s = src[i], d = dst[i];
-            o[d] = v[s];
-            if (v[s] == NT_HOLD_H) holdDest[s] = d;
-        }
-
-        h->dl = o[0]; h->ul = o[1]; h->cn = o[2]; h->ur = o[3]; h->dr = o[4];
+        for (int g = 0; g < chart->divPageCount && g < STEP_DIV_MAX_PAGES; g++)
+            if (!have[g] && chart->divPages[g].rowStart == ri) { memcpy(snap[g], A, sizeof(A)); have[g] = true; }
+        rsRow(&chart->rows[ri], mode, half, A, arrays);
     }
-}
-
-/* Double/Nightmare: 10 paineis combinados, por row */
-static void rsShuffleDN(StepChart* chart)
-{
-    int holdDest[10];
-    for (int i = 0; i < 10; i++) holdDest[i] = -1;
-
-    for (uint32_t ri = 0; ri < chart->rowCount; ri++) {
-        StepRow* row = &chart->rows[ri];
-        uint8_t v[10] = {
-            row->half1.dl, row->half1.ul, row->half1.cn, row->half1.ur, row->half1.dr,
-            row->half2.dl, row->half2.ul, row->half2.cn, row->half2.ur, row->half2.dr
-        };
-        uint8_t o[10] = { 0 };
-        bool occ[10] = { false, false, false, false, false, false, false, false, false, false };
-
-        for (int i = 0; i < 10; i++) {
-            if (v[i] == NT_HOLD_B || v[i] == NT_HOLD_T) {
-                int d = holdDest[i];
-                if (d >= 0 && d < 10) { o[d] = v[i]; occ[d] = true; }
-                if (v[i] == NT_HOLD_T) holdDest[i] = -1;
-            }
+    /* os outros ramos da Division: o piu embaralha todas as divisoes; aqui cada ramo parte do estado de A na entrada da pagina */
+    for (int g = 0; g < chart->divPageCount && g < STEP_DIV_MAX_PAGES; g++) {
+        if (!have[g]) continue;
+        for (int b = 0; b < chart->divPages[g].branchCount && b < STEP_MAX_BLOCK_X; b++) {
+            StepRow* br = chart->divPages[g].branchRows[b];
+            if (!br) continue;
+            int B[10]; memcpy(B, snap[g], sizeof(B));
+            for (uint32_t r = 0; r < chart->divPages[g].rowCount; r++) rsRow(&br[r], mode, half, B, arrays);
         }
-
-        int src[10]; int sc = 0;
-        int dst[10]; int dc = 0;
-        for (int i = 0; i < 10; i++) {
-            if (v[i] != 0 && v[i] != NT_HOLD_B && v[i] != NT_HOLD_T) src[sc++] = i;
-            if (!occ[i]) dst[dc++] = i;
-        }
-
-        shuffleIntArr(src, sc);
-        for (int i = 0; i < sc; i++) {
-            int s = src[i], d = dst[i];
-            o[d] = v[s];
-            if (v[s] == NT_HOLD_H) holdDest[s] = d;
-        }
-
-        row->half1.dl=o[0]; row->half1.ul=o[1]; row->half1.cn=o[2]; row->half1.ur=o[3]; row->half1.dr=o[4];
-        row->half2.dl=o[5]; row->half2.ul=o[6]; row->half2.cn=o[7]; row->half2.ur=o[8]; row->half2.dr=o[9];
     }
-}
-
-/* Half Double: 6 posicoes especificas, por row */
-static void rsShuffleHD(StepChart* chart)
-{
-    int holdDest[6];
-    for (int i = 0; i < 6; i++) holdDest[i] = -1;
-
-    for (uint32_t ri = 0; ri < chart->rowCount; ri++) {
-        StepRow* row = &chart->rows[ri];
-        /* Layout HD: [0]=h1.cn [1]=h1.ur [2]=h1.dr [3]=h2.dl [4]=h2.ul [5]=h2.cn */
-        uint8_t v[6] = {
-            row->half1.cn, row->half1.ur, row->half1.dr,
-            row->half2.dl, row->half2.ul, row->half2.cn
-        };
-        uint8_t o[6] = { 0 };
-        bool occ[6] = { false, false, false, false, false, false };
-
-        for (int i = 0; i < 6; i++) {
-            if (v[i] == NT_HOLD_B || v[i] == NT_HOLD_T) {
-                int d = holdDest[i];
-                if (d >= 0 && d < 6) { o[d] = v[i]; occ[d] = true; }
-                if (v[i] == NT_HOLD_T) holdDest[i] = -1;
-            }
-        }
-
-        int src[6]; int sc = 0;
-        int dst[6]; int dc = 0;
-        for (int i = 0; i < 6; i++) {
-            if (v[i] != 0 && v[i] != NT_HOLD_B && v[i] != NT_HOLD_T) src[sc++] = i;
-            if (!occ[i]) dst[dc++] = i;
-        }
-
-        shuffleIntArr(src, sc);
-        for (int i = 0; i < sc; i++) {
-            int s = src[i], d = dst[i];
-            o[d] = v[s];
-            if (v[s] == NT_HOLD_H) holdDest[s] = d;
-        }
-
-        row->half1.cn=o[0]; row->half1.ur=o[1]; row->half1.dr=o[2];
-        row->half2.dl=o[3]; row->half2.ul=o[4]; row->half2.cn=o[5];
-    }
+    (void)n;
 }
 
 void Step_ApplyRandomShuffle(StepChart* chart, int panelMode, bool shuffleP1, bool shuffleP2)
 {
     if (!chart || !chart->rows || chart->rowCount == 0) return;
-
     if (panelMode == 1) {
-        rsShuffleDN(chart);
-        Log_Print("RS DN: per-row random, rows=%u\n", chart->rowCount);
+        rsPass(chart, 1, 0, s_rsMoveArrays);
+        Log_Print("RS DN: Randomize (celula inteira), rows=%u\n", chart->rowCount);
     } else if (panelMode == 2) {
-        rsShuffleHD(chart);
-        Log_Print("RS HD: per-row random, rows=%u\n", chart->rowCount);
+        rsPass(chart, 2, 0, s_rsMoveArrays);
+        Log_Print("RS HD: Randomize (celula inteira), rows=%u\n", chart->rowCount);
     } else {
-        if (shuffleP1) rsShuffleSingle(chart, 0);
-        if (shuffleP2) rsShuffleSingle(chart, 1);
-        Log_Print("RS Single: per-row P1=%d P2=%d rows=%u\n", shuffleP1, shuffleP2, chart->rowCount);
+        /* os vetores por coluna sao compartilhados pelos dois jogadores: so seguem a permutacao quando um jogador so embaralha */
+        bool both = shuffleP1 && shuffleP2;
+        if (shuffleP1) rsPass(chart, 0, 0, s_rsMoveArrays && !both);
+        if (shuffleP2) rsPass(chart, 0, 1, s_rsMoveArrays && !both);
+        Log_Print("RS Single: Randomize (celula inteira) P1=%d P2=%d rows=%u\n", shuffleP1, shuffleP2, chart->rowCount);
     }
 }
