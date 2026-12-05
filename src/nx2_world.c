@@ -799,7 +799,7 @@ static bool validateMission(void)
  * Ativar o portal NÃO gasta vida: a vida só é descontada ao iniciar missão (select_mission.cpp:634); no warp o CENTER só testa
  * worldLife - life >= 0 (select_mission.cpp:815).
  * ------------------------------------------------------------------------- */
-enum { EV_NONE = 0, EV_WARP, EV_WARP_MAP };
+enum { EV_NONE = 0, EV_WARP, EV_WARP_MAP, EV_VOLCANO };
 enum { CN_LU = 0, CN_LL, CN_RU, CN_RL };
 #define WARP_POINTS 7
 #define WARP_CUR_POSY 480    /* m_iCurPosY: o original só usa WARP_MAP_N (480) */
@@ -914,10 +914,27 @@ static void drawWarpMap(void)
     if (s_curWarp) sceneAt(B_UI, (float)s_curWarp->posX, (float)(WARP_CUR_POSY - s_curWarp->posY), "selet point");
 }
 
-/* EventRun: E_WARP (flash de entrada) e E_WARP_MAP */
+/* CWorldMap::SetStartMission fora do portal (evento do vulcao e volta do Red Song): estado NONE na atual, pula o cursor/mapa
+ * direto (sem setMove) e refaz a janela de informacao (SetMissionInfoWnd 0x809d000; o nx2src nao a refaz) */
+static bool jumpToStep(const char* step)
+{
+    NxMission* m = NxMission_CurByStep(step);
+    if (!m) { Log_Print("NX2WORLD: missao '%s' nao esta na lista atual\n", step); return false; }
+    s_prevM = s_curM;
+    s_prevM->state = NXM_NONE;
+    setStartMission(m);
+    setMissionInfoWnd(m);
+    Log_Print("NX2WORLD: cursor '%s' -> '%s'\n", s_prevM->step, m->step);
+    return true;
+}
+
+/* EventRun: E_VOLCANO, E_WARP (flash de entrada) e E_WARP_MAP */
 static void warpEventRun(void)
 {
-    if (s_ev == EV_WARP) {
+    if (s_ev == EV_VOLCANO) {      /* piu 0x809eef0..0x809ef7b: DrawScene sem deslocamento; ao terminar, cursor no Red Song */
+        BGA_ScenePlay(B_EVENTEFF, "vol-ex", true);
+        if (BGA_SceneDone(B_EVENTEFF, "vol-ex")) { s_ev = EV_NONE; jumpToStep("EF189"); }
+    } else if (s_ev == EV_WARP) {
         sceneAt(B_EVENTEFF, 320, -160, "ef-warp start");
         if (BGA_SceneDone(B_EVENTEFF, "ef-warp start")) {
             sceneAt(B_EVENTEFF, 320, -160, "ef--warp end");
@@ -932,6 +949,21 @@ static void warpEventRun(void)
 static void processInputInMap(int p)
 {
     s_dbgFrame++;
+    /* Evento do vulcao (select_mission.cpp ProcessInputInMap; piu 0x809d91d..0x809dcdc): cursor no [ Mir ] (EF185) ja cumprido +
+     * UL e UR apertados no MESMO quadro. Vem antes do movimento (o UR do EF185 tem caminho). A cena reiniciada e a "vol-ex"
+     * (piu 0x809dceb); o nx2src reinicia a "castle". */
+    if (streq(s_curM->step, "EF185") && ps()->bmWMClear[185] && padHit(p, PAD_UL) && padHit(p, PAD_UR)) {
+        s_ev = EV_VOLCANO;
+        BGA_SceneReset(B_EVENTEFF, "vol-ex");
+        snd(WS_VOL, false);
+        Log_Print("NX2WORLD: evento do vulcao (EF185)\n");
+        return;
+    }
+    /* No Red Song (EF189, sem caminhos) qualquer um dos 4 cantos volta ao [ Mir ] (piu 0x809d959..0x809d9c3 -> 0x809dd16) */
+    if (streq(s_curM->step, "EF189") && (padHit(p, PAD_DL) || padHit(p, PAD_UL) || padHit(p, PAD_UR) || padHit(p, PAD_DR))) {
+        jumpToStep("EF185");
+        return;
+    }
     for (int i = 0; i < 4; i++) {
         if (!padHit(p, (PadButton)k_move[i].btn)) continue;
         int dir = k_move[i].dir;
@@ -1509,6 +1541,7 @@ void Nx2World_Enter(void)
     }
     setMissionInfoWnd(s_curM);
     setEnabledConnection();
+    s_curM->show = true;   /* piu 0x80a042d: o Begin marca a atual depois do SetEnabledConnection (o Red Song nao tem caminho que o mostre) */
     warpInit();
     BGA_SetLayerSrc(B_W, 53, &s_miniSpr[s_switch ? 1 : 0]);
     playBgmFor(s_curM->land);
