@@ -385,12 +385,38 @@ static int nxGetRandomTrack(int mode, int lo, int hi, int channel)
     return 0;
 }
 
+/* Mine Zone 8 (EF275, "Re M R"): a pedido do usuário, DIVERGE do piu. O mission.txt dá STEP_LV "-n" (NORMAL, STEP/<id>/NO.NX,
+ * que quase nenhum remix tem) e a randtbl sorteia só por nível NIGHTMARE 10..99. Aqui o sorteio é entre todos os remixes
+ * (canal 5) com chart de 10 setas: NM.NX (level[4]) ou FR.NX (level[3]), sem limite de nível. */
+#define NX_MINEZONE8 0xEF275
+
+static int nxGetRandomRemix10(void)
+{
+    int pool[NX_SONG_BASE], n = 0;
+    for (int i = 0; i < NX_SONG_BASE; i++) {
+        const TrackEntry* s = &g_songTable[i];
+        if (s->channel == SONG_CH_REMIX && (s->level[3] >= 0 || s->level[4] >= 0)) pool[n++] = (int)s->id;
+    }
+    return n ? pool[rand() % n] : 0;
+}
+
+/* modo imposto pela música sorteada (0..4 NORMAL..NIGHTMARE); -1 = vale o STEP_LV da missão */
+int NxMission_RandomDiff(int track)
+{
+    if (track != NX_MINEZONE8) return -1;
+    int parent = NxMission_SongIdForStepId(track);
+    for (int i = 0; i < NX_SONG_BASE; i++)
+        if ((int)g_songTable[i].id == parent) return g_songTable[i].level[4] >= 0 ? 4 : 3;   /* NIGHTMARE (NM.NX), senão DOUBLE (FR.NX) */
+    return -1;
+}
+
 /* chamado no RUN da missão (piu 0x807b062): sorteia a música-base se a track estiver em randtbl */
 void NxMission_RandomizeTrack(int track)
 {
     for (int a = 0; a < 10; a++) {
         if (k_rndTbl[a].track != track) continue;
-        s_rndParent[a] = nxGetRandomTrack(k_rndTbl[a].mode, k_rndTbl[a].lo, k_rndTbl[a].hi, k_rndTbl[a].channel);
+        s_rndParent[a] = track == NX_MINEZONE8 ? nxGetRandomRemix10()
+                       : nxGetRandomTrack(k_rndTbl[a].mode, k_rndTbl[a].lo, k_rndTbl[a].hi, k_rndTbl[a].channel);
         Log_Print("NXMISSION: %X -> música sorteada %X\n", track, s_rndParent[a]);
         return;
     }
