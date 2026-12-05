@@ -1717,6 +1717,10 @@ static void loadChart(void)
 static double currentJudgeBpm(void)
 {
     double bpm = 120.0;
+    /* NX: judgeWindows descarta o BPM ((void)bpm no ramo g_hexSongIds) e todos os chamadores deste valor vão para lá.
+     * A busca abaixo é O(segmentos^2) e judgeRows a chama por painel pendente de cada linha: nos blocos de BPM 0 com
+     * 100 linhas no mesmo instante (EF185 Solitary 2, 144 segmentos) o update passava de 50..100 ms (HITCH no log). */
+    if (g_hexSongIds) return bpm;
     if (g_chart && g_chart->segmentCount > 0) {
         bpm = g_chart->segments[0].bpm;
         for (int s = (int)g_chart->segmentCount - 1; s >= 0; s--) {
