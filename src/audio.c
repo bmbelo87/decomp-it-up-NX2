@@ -261,7 +261,10 @@ static int Audio_FindFree(void) {
 /* Decode a raw WAV (with headers) held in memory into an SFX channel. */
 int Audio_LoadWAV(const char* name, const uint8_t* data, DWORD size) {
     int idx = Audio_FindFree();
-    if (idx < 0) return -1;
+    if (idx < 0) {
+        Log_Print("Audio: pool cheio (MAX_SOUNDS %d), '%s' fica mudo\n", MAX_SOUNDS, name);
+        return -1;
+    }
 
     int16_t* raw = NULL;
     uint64_t sframes = 0;
@@ -410,7 +413,7 @@ bool Audio_IsPlaying(int id) {
     return g_channels[id].playing;
 }
 
-/* libera a vaga do pool (MAX_SOUNDS = 64; Audio_LoadWAV nunca liberava): para o som e solta o PCM */
+/* libera a vaga do pool (Audio_LoadWAV nunca liberava): para o som e solta o PCM */
 void Audio_Unload(int id) {
     if (id < 0 || id >= MAX_SOUNDS || !g_channels[id].inUse) return;
     if (g_dev) SDL_LockAudioDevice(g_dev);

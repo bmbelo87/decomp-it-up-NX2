@@ -66,7 +66,7 @@ typedef void* LPDIRECTSOUNDBUFFER;
 #define WINDOW_DEFAULT_H 768
 
 #define MAX_TEXTURES 2048
-#define MAX_SOUNDS 64
+#define MAX_SOUNDS 256   /* era 64: com Arcade + World Max na mesma sessão o pool enchia e os sons seguintes ficavam mudos */
 #define MAX_BGA_PICS 50
 #define MAX_BGA_EVENTS 6000
 #define MAX_SPR_TILES 4096
