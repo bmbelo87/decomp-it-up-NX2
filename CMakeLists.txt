@@ -294,6 +294,11 @@ target_compile_definitions(mpeg2 PRIVATE
 )
 
 target_link_libraries(Pumpy PRIVATE pumpy_deps mpeg2)
+# Apple clang 21 (Xcode 26) gera código errado com o vetorizador de laços em -O2:
+# a tabela do ENC2 (Resource_DecryptENC2) sai corrompida e nenhum .AUD/.PNZ abre.
+if(APPLE AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    target_compile_options(Pumpy PRIVATE -fno-vectorize)
+endif()
 
 if(MSVC)
     target_compile_options(Pumpy PRIVATE /W3)
